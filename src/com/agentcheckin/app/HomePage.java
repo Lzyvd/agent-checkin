@@ -1,0 +1,270 @@
+package com.agentcheckin.app;
+
+import android.app.Activity;
+import android.content.Context;
+import android.graphics.Canvas;
+import android.graphics.Paint;
+import android.graphics.RectF;
+import android.view.Gravity;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
+
+import java.util.List;
+
+/** 首页：今日进度 + 全部平台签到入口。 */
+public class HomePage {
+
+    public interface Callback {
+        void openService(Service s, boolean auto);
+
+        void batchCheckin();
+
+        void editService(Service s);
+    }
+
+    private final Activity act;
+    private final Theme t;
+    private final Callback cb;
+    private final ScrollView scroll;
+    private final LinearLayout body;
+
+    public HomePage(Activity act, Theme t, Callback cb) {
+        this.act = act;
+        this.t = t;
+        this.cb = cb;
+
+        LinearLayout root = Ui.column(act);
+        root.addView(buildTopBar());
+
+        scroll = new ScrollView(act);
+        scroll.setFillViewport(true);
+        scroll.setVerticalScrollBarEnabled(false);
+        scroll.setClipToPadding(false);
+        body = Ui.column(act);
+        Ui.pad(body, 16, 4, 16, 108);
+        scroll.addView(body, new ScrollView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT));
+        root.addView(scroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        this.view = root;
+        reload();
+    }
+
+    private final View view;
+
+    public View view() {
+        return view;
+    }
+
+    private View buildTopBar() {
+        LinearLayout bar = Ui.column(act);
+        Ui.pad(bar, 20, 12, 12, 6);
+
+        TextView date = Ui.text(act, Store.todayLabel(), 12, t.onSurfaceVariant, true);
+        bar.addView(date);
+
+        LinearLayout titleRow = Ui.row(act);
+        TextView h1 = Ui.text(act, "签到中心", 28, t.onSurface, true);
+        titleRow.addView(h1, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        titleRow.addView(Widgets.iconButton(act, t, R.drawable.ic_refresh, t.onSurfaceVariant, "刷新", v -> reload()));
+        LinearLayout.LayoutParams trp = Ui.match();
+        trp.topMargin = Ui.dp(2);
+        bar.addView(titleRow, trp);
+
+        bar.addView(Ui.text(act, "登录一次，之后一键领完当日免费额度", 12.5f, t.onSurfaceVariant, false),
+                withTop(4));
+        return bar;
+    }
+
+    private LinearLayout.LayoutParams withTop(int top) {
+        LinearLayout.LayoutParams lp = Ui.match();
+        lp.topMargin = Ui.dp(top);
+        return lp;
+    }
+
+    public void reload() {
+        final int keep = scroll.getScrollY();
+        List<Service> list = Store.services(act);
+        body.removeAllViews();
+        body.addView(buildOverview(list), Ui.match());
+        buildSectionHeader(list);
+        for (Service s : list) {
+            body.addView(buildCard(s), withCard());
+        }
+        body.addView(buildFooter());
+        scroll.post(() -> scroll.scrollTo(0, keep));
+    }
+
+    private View buildOverview(List<Service> list) {
+        int done = 0;
+        for (Service s : list) {
+            if (s.doneToday()) {
+                done++;
+            }
+        }
+        int total = Math.max(1, list.size());
+
+        LinearLayout card = Ui.column(act);
+        card.setBackground(Ui.round(t.primaryContainer, 28));
+        Ui.pad(card, 22, 20, 22, 20);
+
+        LinearLayout head = Ui.row(act);
+        head.addView(Ui.text(act, "今日进度", 12.5f, Ui.alpha(t.onPrimaryContainer, 0.78f), true),
+                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        head.addView(Widgets.chip(act, t, done >= list.size() && done > 0 ? "今日已完成" : "进行中",
+                Ui.alpha(t.onPrimaryContainer, 0.12f), t.onPrimaryContainer));
+        card.addView(head);
+
+        LinearLayout numRow = Ui.row(act);
+        numRow.setGravity(Gravity.CENTER_VERTICAL);
+        TextView big = Ui.text(act, String.valueOf(done), 40, t.onPrimaryContainer, true);
+        TextView small = Ui.text(act, " / " + list.size(), 17, Ui.alpha(t.onPrimaryContainer, 0.65f), false);
+        numRow.addView(big);
+        LinearLayout.LayoutParams slp = Ui.wrap();
+        slp.leftMargin = Ui.dp(2);
+        numRow.addView(small, slp);
+        TextView right = Ui.text(act,
+                done >= list.size() && done > 0 ? "全部完成" : "还剩 " + (list.size() - done) + " 个平台",
+                12.5f, Ui.alpha(t.onPrimaryContainer, 0.8f), false);
+        right.setGravity(Gravity.CENTER_VERTICAL | Gravity.END);
+        numRow.addView(right, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        LinearLayout.LayoutParams nlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        nlp.topMargin = Ui.dp(2);
+        card.addView(numRow, nlp);
+
+        ProgressLine pl = new ProgressLine(act, Ui.alpha(t.onPrimaryContainer, 0.18f), t.onPrimaryContainer);
+        pl.setRatio((float) done / total);
+        LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(7));
+        plp.topMargin = Ui.dp(14);
+        card.addView(pl, plp);
+
+        TextView tip = Ui.text(act, "点「签到」会用已登录的网页自动领取，失败可直接手动签到", 11.5f,
+                Ui.alpha(t.onPrimaryContainer, 0.7f), false);
+        tip.setPadding(0, Ui.dp(12), 0, 0);
+        card.addView(tip);
+        return card;
+    }
+
+    private void buildSectionHeader(List<Service> list) {
+        LinearLayout row = Ui.row(act);
+        row.setPadding(0, Ui.dp(26), 0, Ui.dp(10));
+        row.addView(Ui.text(act, "全部平台", 16, t.onSurface, true),
+                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        row.addView(Ui.text(act, list.size() + " 个", 12, t.onSurfaceVariant, false));
+        body.addView(row);
+    }
+
+    private View buildCard(Service s) {
+        LinearLayout card = Widgets.card(act, t, 20);
+        LinearLayout row = Ui.row(act);
+        Ui.pad(row, 16, 15, 12, 15);
+
+        row.addView(Widgets.monoAvatar(act, t, s.mono, s.color, 44));
+
+        LinearLayout col = Ui.column(act);
+        TextView name = Ui.text(act, s.name, 15.5f, t.onSurface, true);
+        TextView sub = Ui.text(act, subtitle(s), 11.5f, t.onSurfaceVariant, false);
+        sub.setSingleLine(true);
+        sub.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        col.addView(name);
+        LinearLayout.LayoutParams slp = Ui.match();
+        slp.topMargin = Ui.dp(3);
+        col.addView(sub, slp);
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        clp.leftMargin = Ui.dp(14);
+        row.addView(col, clp);
+
+        if (s.doneToday()) {
+            LinearLayout box = Ui.row(act);
+            box.setGravity(Gravity.CENTER);
+            box.addView(Ui.icon(act, R.drawable.ic_check, t.primary, 16));
+            TextView chip = Widgets.chip(act, t, "已签到", Ui.alpha(t.primary, 0.10f), t.primary);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, Ui.dp(26));
+            lp.leftMargin = Ui.dp(4);
+            box.addView(chip, lp);
+            LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, Ui.dp(40));
+            blp.leftMargin = Ui.dp(8);
+            row.addView(box, blp);
+        } else {
+            TextView btn = Widgets.button(act, t, "签到", Widgets.TONAL, true,
+                    v -> cb.openService(s, true));
+            LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, Ui.dp(40));
+            blp.leftMargin = Ui.dp(8);
+            row.addView(btn, blp);
+        }
+
+        card.addView(row);
+        card.setOnClickListener(v -> cb.openService(s, false));
+        return card;
+    }
+
+    private String subtitle(Service s) {
+        if (s.doneToday()) {
+            return "上次签到 · " + Store.prettyTime(s.lastTime);
+        }
+        if (s.lastStatus == Service.ST_LOGIN) {
+            return "需要登录 · 点按进入页面";
+        }
+        if (s.lastStatus == Service.ST_FAIL && Store.isToday(s.lastTime)) {
+            return "未检测到入口 · 可手动签到";
+        }
+        return s.hint != null && s.hint.length() > 0 ? s.hint : "点按进入页面登录并签到";
+    }
+
+    private LinearLayout.LayoutParams withCard() {
+        LinearLayout.LayoutParams lp = Ui.match();
+        lp.bottomMargin = Ui.dp(10);
+        return lp;
+    }
+
+    private View buildFooter() {
+        LinearLayout f = Ui.column(act);
+        f.setPadding(0, Ui.dp(18), 0, 0);
+        TextView a = Ui.text(act, "所有页面在系统 WebView 内打开，登录状态仅保存在本机。", 11, t.onSurfaceVariant, false);
+        a.setGravity(Gravity.CENTER);
+        f.addView(a, Ui.match());
+        return f;
+    }
+
+    /** 细长进度条，MD3 线性进度指示器外观。 */
+    static class ProgressLine extends View {
+        private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final RectF r = new RectF();
+        private float ratio;
+        private final int trackColor;
+        private final int indColor;
+
+        ProgressLine(Context c, int trackColor, int indColor) {
+            super(c);
+            this.trackColor = trackColor;
+            this.indColor = indColor;
+        }
+
+        void setRatio(float v) {
+            ratio = Math.max(0f, Math.min(1f, v));
+            invalidate();
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            float w = getWidth();
+            float h = getHeight();
+            float rad = h / 2f;
+            p.setColor(trackColor);
+            r.set(0, 0, w, h);
+            canvas.drawRoundRect(r, rad, rad, p);
+            if (ratio > 0) {
+                p.setColor(indColor);
+                r.set(0, 0, Math.max(h, w * ratio), h);
+                canvas.drawRoundRect(r, rad, rad, p);
+            }
+        }
+    }
+}
