@@ -236,6 +236,15 @@ public class CheckinWebActivity extends Activity {
             if (url == null || url.indexOf("workbuddy.cn") < 0) {
                 pendingWebCheck = true;
                 web.loadUrl("https://www.workbuddy.cn/");
+                h.postDelayed(() -> {
+                    if (pendingWebCheck) {
+                        pendingWebCheck = false;
+                        tip.setText("页面没能加载出来，请检查网络后重新打开这个平台。");
+                        busy = false;
+                        saveBtn.setEnabled(true);
+                        saveBtn.setAlpha(1f);
+                    }
+                }, 20000);
             } else {
                 h.postDelayed(this::doWebCheck, 300);
             }
