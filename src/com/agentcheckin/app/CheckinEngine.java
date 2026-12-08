@@ -44,6 +44,7 @@ public class CheckinEngine {
     private Listener listener;
     private int gapMs = 600;
     private boolean clicked;
+    private boolean webStarted;
     private boolean cancelled;
 
     public CheckinEngine(Activity act) {
@@ -71,9 +72,35 @@ public class CheckinEngine {
 
         web.setWebViewClient(new WebViewClient() {
             @Override
+            public void onPageStarted(WebView view, String url, android.graphics.Bitmap favicon) {
+                super.onPageStarted(view, url, favicon);
+                try {
+                    // 页面加载一开始就挂上钩子，登录令牌随页面自己的请求一起被记下来
+                    view.evaluateJavascript(Repo.HOOK_JS, null);
+                } catch (Exception ignored) {
+                }
+            }
+
+            @Override
             public void onPageFinished(WebView view, String url) {
                 super.onPageFinished(view, url);
-                if (current == null || !Api.visitOnly(current)) {
+                if (current == null) {
+                    return;
+                }
+                if ("workbuddy".equals(current.id)) {
+                    if (webStarted) {
+                        return;
+                    }
+                    webStarted = true;
+                    final Service s = current;
+                    h.postDelayed(() -> {
+                        if (current == s) {
+                            runWebCheckin();
+                        }
+                    }, 1000);
+                    return;
+                }
+                if (!Api.visitOnly(current)) {
                     return;
                 }
                 h.postDelayed(() -> {
@@ -145,11 +172,14 @@ public class CheckinEngine {
         }
         current = queue.get(idx);
         clicked = false;
+        webStarted = false;
         if (listener != null) {
             listener.onStart(current);
         }
         final Service s = current;
-        if (Api.visitOnly(s)) {
+        if ("workbuddy".equals(s.id)) {
+            webPage(s);
+        } else if (Api.visitOnly(s)) {
             visit(s);
         } else {
             pool.execute(() -> {
@@ -166,6 +196,52 @@ public class CheckinEngine {
                 });
             });
         }
+    }
+
+    // ---------- WorkBuddy：页面内签到 ----------
+
+    private void webPage(final Service s) {
+        h.postDelayed(() -> {
+            if (current != s) {
+                return;
+            }
+            try {
+                web.stopLoading();
+                web.loadUrl("https://www.workbuddy.cn/");
+            } catch (Exception e) {
+                deliver(Service.ST_FAIL, "页面打不开");
+            }
+        }, 120);
+        h.postDelayed(() -> {
+            if (current == s) {
+                deliver(Service.ST_FAIL, "页面加载超时，请检查网络");
+            }
+        }, 32000);
+    }
+
+    private void runWebCheckin() {
+        final Service s = current;
+        if (s == null) {
+            return;
+        }
+        WebCheckin.start(web, true, (status, msg, name, credit) -> {
+            if (cancelled || current != s) {
+                return;
+            }
+            Profile p = Store.profile(act, s.id);
+            if (name != null && name.length() > 0) {
+                p.name = name;
+            }
+            if (credit != null && credit.length() > 0) {
+                p.credit = credit;
+                p.unit = "积分";
+            }
+            p.ts = System.currentTimeMillis();
+            if (!p.empty()) {
+                Store.saveProfile(act, s.id, p);
+            }
+            deliver(status, msg);
+        });
     }
 
     // ---------- 访问型平台 ----------

@@ -20,7 +20,7 @@ import java.util.List;
 /** 单 Activity + 三个页面，底部 MD3 导航栏。 */
 public class MainActivity extends Activity implements HomePage.Callback, SettingsPage.Callback {
 
-    public static final String VERSION = "1.2.0";
+    public static final String VERSION = "1.3.0";
     private static final int REQ_WEB = 1001;
 
     private Theme t;

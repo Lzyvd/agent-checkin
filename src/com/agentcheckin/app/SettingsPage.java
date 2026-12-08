@@ -222,7 +222,8 @@ public class SettingsPage {
                 "版本 " + MainActivity.VERSION + "\n\n"
                         + "把各家 Agent 平台的每日签到收进一个入口：登录一次并保存登录状态，"
                         + "之后点「签到」直接调用各平台官方接口。\n\n"
-                        + "体积不到 1 MB，无广告、无账号体系、无网络请求中转。",
+                        + "体积不到 1 MB，无广告、无账号体系、无网络请求中转。\n\n"
+                        + "许可证：GNU GPL v3.0\nCopyright © 2026 Lzyvd",
                 "好", null, null, null);
     }
 

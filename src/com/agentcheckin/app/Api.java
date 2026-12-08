@@ -229,13 +229,7 @@ public final class Api {
     // ---------------- WorkBuddy ----------------
 
     private static Out workbuddy(Service s, Cred c, boolean claim) {
-        String token = c.find("accessToken", "access_token", "token");
-        if (token.length() == 0) {
-            token = c.anyToken();
-        }
-        if (token.startsWith("Bearer ")) {
-            token = token.substring(7);
-        }
+        String token = wbToken(c);
         String uid = c.find("userId", "user_id", "uid");
         if (uid.length() == 0) {
             uid = c.deep("user", "id");
@@ -313,6 +307,28 @@ public final class Api {
             return ok(got > 0 ? "签到成功，到账 " + got + " 积分" : "签到成功" + tail);
         }
         return fail(j2.optString("msg", "领取失败 code=" + code2));
+    }
+
+    /** WorkBuddy 的令牌：优先用页面里钩到的真实 Authorization，其次存储里的字段。 */
+    private static String wbToken(Cred c) {
+        String t = c.kv.optString("__ac_token", "");
+        if (!looksToken(t)) {
+            t = c.find("accessToken", "access_token", "id_token", "jwt", "token");
+        }
+        if (!looksToken(t)) {
+            t = c.anyToken();
+        }
+        if (!looksToken(t)) {
+            return "";
+        }
+        if (t.startsWith("Bearer ")) {
+            t = t.substring(7);
+        }
+        return t;
+    }
+
+    private static boolean looksToken(String t) {
+        return t != null && t.length() > 10 && !t.startsWith("{") && !t.startsWith("[");
     }
 
     private static Map<String, String> heads(String token, String uid, String domain, String origin) {
@@ -507,13 +523,7 @@ public final class Api {
     }
 
     private static void workbuddyBalance(Service s, Cred c, Profile p) {
-        String token = c.find("accessToken", "access_token", "token");
-        if (token.length() == 0) {
-            token = c.anyToken();
-        }
-        if (token.startsWith("Bearer ")) {
-            token = token.substring(7);
-        }
+        String token = wbToken(c);
         String uid = c.find("userId", "user_id", "uid");
         if (uid.length() == 0) {
             uid = c.deep("user", "id");

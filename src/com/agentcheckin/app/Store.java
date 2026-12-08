@@ -78,6 +78,11 @@ public final class Store {
                 if (s.name == null || s.name.length() == 0) {
                     s.name = d.name;
                 }
+                if ("workbuddy".equals(d.id)) {
+                    // 旧版登录页指向 /app，会被重定向到官网首页，统一换成站点根地址
+                    s.loginUrl = d.loginUrl;
+                    s.checkinUrl = d.checkinUrl;
+                }
                 break;
             }
         }

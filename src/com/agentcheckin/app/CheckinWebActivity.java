@@ -40,6 +40,7 @@ public class CheckinWebActivity extends Activity {
     private TextView saveBtn;
     private boolean busy;
     private boolean saved;
+    private boolean pendingWebCheck;
     private final Handler h = new Handler(Looper.getMainLooper());
 
     @Override
@@ -140,9 +141,24 @@ public class CheckinWebActivity extends Activity {
 
         web.setWebViewClient(new WebViewClient() {
             @Override
+            public void onPageStarted(WebView view, String url, android.graphics.Bitmap favicon) {
+                super.onPageStarted(view, url, favicon);
+                try {
+                    // 尽早挂钩子：页面自己发请求时会把 Authorization 记下来，保存时一并带走
+                    view.evaluateJavascript(Repo.HOOK_JS, null);
+                } catch (Exception ignored) {
+                }
+            }
+
+            @Override
             public void onPageFinished(WebView view, String url) {
                 super.onPageFinished(view, url);
                 bar.setVisibility(View.INVISIBLE);
+                if (pendingWebCheck) {
+                    pendingWebCheck = false;
+                    h.postDelayed(CheckinWebActivity.this::doWebCheck, 900);
+                    return;
+                }
                 if (!saved && !busy) {
                     Cred old = Store.cred(CheckinWebActivity.this, s.id);
                     if (!old.valid()) {
@@ -177,12 +193,19 @@ public class CheckinWebActivity extends Activity {
         web.evaluateJavascript(Repo.STORAGE_JS, value -> {
             JSONObject o = parse(value);
             JSONObject kv = o == null ? new JSONObject() : o.optJSONObject("kv");
+            String hk = o == null ? "" : o.optString("hk", "");
             String cookie = cookiesFor(s.loginUrl, s.apiHost);
             Cred c = new Cred();
             c.cookie = cookie;
             c.ts = System.currentTimeMillis();
             if (kv != null) {
                 c.kv = kv;
+            }
+            if (hk.length() > 12 && hk.length() < 4096) {
+                try {
+                    c.kv.put("__ac_token", hk);
+                } catch (Exception ignored) {
+                }
             }
             String dn = c.displayName();
             c.account = dn.length() > 0 ? dn : guessAccount(c);
@@ -202,13 +225,24 @@ public class CheckinWebActivity extends Activity {
 
     /** 保存完立刻跑一次签到，用户不用再回首页点一次。 */
     private void runNow() {
-        tip.setText("已保存，正在签到…");
-        final Cred c = Store.cred(this, s.id);
         if (Api.visitOnly(s)) {
             tip.setText("已保存。回到首页点「签到」即可打开页面领取。");
             h.postDelayed(() -> closeWithAuto(true), 700);
             return;
         }
+        if ("workbuddy".equals(s.id)) {
+            tip.setText("已保存，正在核对登录状态…");
+            String url = web.getUrl();
+            if (url == null || url.indexOf("workbuddy.cn") < 0) {
+                pendingWebCheck = true;
+                web.loadUrl("https://www.workbuddy.cn/");
+            } else {
+                h.postDelayed(this::doWebCheck, 300);
+            }
+            return;
+        }
+        tip.setText("已保存，正在签到…");
+        final Cred c = Store.cred(this, s.id);
         new Thread(() -> {
             final Api.Out out = Api.run(s, c, true);
             Profile p = Api.profile(s, c);
@@ -225,6 +259,32 @@ public class CheckinWebActivity extends Activity {
                 h.postDelayed(() -> closeWithAuto(false), 900);
             });
         }).start();
+    }
+
+    /** WorkBuddy：借当前页面自己的登录态调签到接口。 */
+    private void doWebCheck() {
+        tip.setText("正在签到…");
+        WebCheckin.start(web, true, (status, msg, name, credit) -> {
+            Profile p = Store.profile(this, s.id);
+            if (name != null && name.length() > 0) {
+                p.name = name;
+            }
+            if (credit != null && credit.length() > 0) {
+                p.credit = credit;
+                p.unit = "积分";
+            }
+            p.ts = System.currentTimeMillis();
+            if (!p.empty()) {
+                Store.saveProfile(this, s.id, p);
+            }
+            s.lastStatus = status;
+            s.lastTime = System.currentTimeMillis();
+            s.lastMsg = msg == null ? "" : msg;
+            Store.updateService(this, s);
+            Store.addHistory(this, s, status, msg);
+            tip.setText("已保存 · " + msg);
+            h.postDelayed(() -> closeWithAuto(false), 1100);
+        });
     }
 
     private void closeWithAuto(boolean auto) {
