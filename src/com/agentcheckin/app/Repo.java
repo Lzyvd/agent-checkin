@@ -3,7 +3,7 @@ package com.agentcheckin.app;
 import java.util.ArrayList;
 import java.util.List;
 
-/** 六个平台的内置配置：登录页、签到接口、以及「只能靠打开页面完成」的标记。 */
+/** 四个平台的内置配置：登录页、签到接口、以及「只能靠打开页面完成」的标记。 */
 public final class Repo {
 
     /** 抓取页面存储：localStorage 记 L:，sessionStorage 记 S:，另带页面实际使用的 Authorization。 */
@@ -112,11 +112,11 @@ public final class Repo {
 
     /**
      * WorkBuddy 的页面内签到脚本。
-     * 在 www.workbuddy.cn 页面上下文里执行，用页面自己的登录态（Bearer 令牌 / Cookie）请求，
-     * 结果写到 window.__acr，原生侧轮询读取。这样既不用猜令牌放在哪，也不怕签名头。
+     * 在 www.workbuddy.cn 页面上下文里执行，用页面自己的登录态（Bearer 令牌 / Cookie）请求。
+     * 结果写到 window.__acr，原生侧轮询读取；文案由原生侧按语言拼，脚本只回传状态与数字。
      */
     public static String wbScript(boolean claim) {
-        StringBuilder b = new StringBuilder(4096);
+        StringBuilder b = new StringBuilder(6144);
         b.append("(function(){try{\n");
         b.append("window.__acr='';\n");
         b.append("function put(o){try{window.__acr=JSON.stringify(o);}catch(e){}}\n");
@@ -161,14 +161,30 @@ public final class Repo {
         b.append("if(v===undefined||v===null)v=p.cycleRemainCapacity;\n");
         b.append("var n=parseFloat(v);if(!isNaN(n)){s+=n;any=true;}}\n");
         b.append("return any?(''+Math.round(s*10)/10):'';}\n");
+        // 昵称：页面登录后会把昵称写进 sessionStorage，账号接口里有更完整的资料
+        b.append("var NAME='';\n");
+        b.append("function clean(v){v=v?(''+v).trim():'';if(v.length>32)v=v.substring(0,32);\n");
+        b.append("if(v.indexOf('@')>0||/^1[0-9]{10}$/.test(v))return '';return v;}\n");
+        b.append("try{NAME=clean(sessionStorage.getItem('website-nickname'));}catch(e){}\n");
+        b.append("if(!NAME){try{var el=document.querySelector('.user-email');\n");
+        b.append("if(el)NAME=clean((el.textContent||'').split('\\n')[0]);}catch(e){}}\n");
+        b.append("function accNick(){return fetch('/console/accounts',{credentials:'include',cache:'no-store'})\n");
+        b.append(".then(jbody).then(function(j){var d=j&&(j.data||j);var arr=(d&&d.accounts)||d||[];\n");
+        b.append("if(!arr||!arr.length)return '';var uid='';\n");
+        b.append("try{uid=sessionStorage.getItem('website-userId')||'';}catch(e){}\n");
+        b.append("var pick=null,i;for(i=0;i<arr.length;i++){if(uid&&((''+arr[i].uid)===uid)){pick=arr[i];break;}}\n");
+        b.append("if(!pick){for(i=0;i<arr.length;i++){if(arr[i]&&arr[i].lastLogin){pick=arr[i];break;}}}\n");
+        b.append("if(!pick)pick=arr[0];\n");
+        b.append("return clean(pick&&(pick.enterpriseUserName||pick.nickname));\n");
+        b.append("}).catch(function(){return '';});}\n");
         b.append("var list=toks();if(!list.length)list=[''];\n");
         b.append("var i=0;\n");
         b.append("function next(){if(i>=list.length){\n");
-        b.append("put({s:'login',m:'没读到 WorkBuddy 的登录凭据，请在网页里确认已登录后重新保存'});return;}\n");
+        b.append("put({s:'login',why:'notoken',name:NAME});return;}\n");
         b.append("var tk=list[i++];\n");
         b.append("req('/billing/meter/checkin-status','{}',tk).then(function(r){\n");
         b.append("if(r.status===401||r.status===403)return next();\n");
-        b.append("if(r.status===404){put({s:'fail',m:'签到接口不存在（HTTP 404）'});return;}\n");
+        b.append("if(r.status===404){put({s:'fail',why:'404',name:NAME});return;}\n");
         b.append("return r.text().then(function(t){var j=null;try{j=JSON.parse(t);}catch(e){}\n");
         b.append("if(!j||j.error)return next();go(tk,j);});\n");
         b.append("}).catch(function(){next();});}\n");
@@ -177,25 +193,26 @@ public final class Repo {
         b.append("d.checkedIn===true||d.signed===true||d.is_signed===true||d.todaySigned===true);\n");
         b.append("req('/billing/meter/get-user-resource-summary','{}',tk).then(jbody).catch(function(){return null;})\n");
         b.append(".then(function(sj){var credit=sumCredit(sj);\n");
-        b.append("var name=deep(sj||{},['nickname','displayname','username','email'],0);\n");
-        b.append("if(ck){put({s:'already',m:'今日已签到',credit:credit,name:name});return;}\n");
-        b.append("if(!").append(claim).append("){put({s:'ok',m:'登录正常，今日未签',credit:credit,name:name});return;}\n");
+        b.append("if(!NAME)NAME=clean(deep(sj||{},['nickname','displayname','username'],0));\n");
+        b.append("var fin=function(nm){if(ck){put({s:'already',credit:credit,name:nm});return;}\n");
+        b.append("if(!").append(claim).append("){put({s:'ok',got:0,credit:credit,name:nm});return;}\n");
         b.append("req('/billing/meter/daily-checkin','{}',tk).then(function(r2){\n");
         b.append("return r2.text().then(function(t2){var j2=null;try{j2=JSON.parse(t2);}catch(e){}\n");
-        b.append("if(r2.status===401||r2.status===403){put({s:'login',m:'登录已失效，请重新登录 WorkBuddy'});return;}\n");
-        b.append("if(!j2){put({s:'fail',m:'领取接口返回异常（HTTP '+r2.status+'）'});return;}\n");
-        b.append("if(j2.error){put({s:'login',m:'登录已失效，请重新登录 WorkBuddy'});return;}\n");
+        b.append("if(r2.status===401||r2.status===403){put({s:'login',why:'expired',name:nm});return;}\n");
+        b.append("if(!j2){put({s:'fail',why:'http',code:r2.status,name:nm});return;}\n");
+        b.append("if(j2.error){put({s:'login',why:'expired',name:nm});return;}\n");
         b.append("var msg=(j2.data&&j2.data.msg)||j2.msg||j2.message||'';\n");
-        b.append("if(/已签|已领/.test(msg)){put({s:'already',m:'今日已签到',credit:credit,name:name});return;}\n");
+        b.append("if(/已签|已领/.test(msg)){put({s:'already',credit:credit,name:nm});return;}\n");
         b.append("var code=(j2.code===undefined||j2.code===null)?0:j2.code;\n");
-        b.append("if(code!==0&&code!==200){put({s:'fail',m:msg||('领取失败 code='+code)});return;}\n");
+        b.append("if(code!==0&&code!==200){put({s:'fail',why:'code',code:code,name:nm});return;}\n");
         b.append("var d2=j2.data||j2;\n");
         b.append("var got=num(d2.credit||d2.today_credit||d2.todayCredits||d2.points||0);\n");
-        b.append("put({s:'ok',m:got>0?('签到成功，到账 '+got+' 积分'):'签到成功',credit:credit,name:name});\n");
-        b.append("});}).catch(function(){put({s:'fail',m:'领取请求失败，请检查网络'});});\n");
+        b.append("put({s:'ok',got:got,credit:credit,name:nm});\n");
+        b.append("});}).catch(function(){put({s:'fail',why:'net',name:nm});});};\n");
+        b.append("if(NAME)fin(NAME);else accNick().then(function(n){NAME=n||NAME;fin(NAME);});\n");
         b.append("});}\n");
         b.append("next();\n");
-        b.append("}catch(e){try{window.__acr=JSON.stringify({s:'fail',m:'脚本异常：'+e});}catch(x){}}})();");
+        b.append("}catch(e){try{window.__acr=JSON.stringify({s:'fail',why:'script'});}catch(x){}}})();");
         return b.toString();
     }
 
@@ -213,13 +230,24 @@ public final class Repo {
         if ("minimax".equals(id)) {
             return R.drawable.ic_minimax;
         }
-        if ("qwenwork".equals(id)) {
-            return R.drawable.ic_qwen;
-        }
-        if ("doubao".equals(id)) {
-            return R.drawable.ic_doubao;
-        }
         return 0;
+    }
+
+    /** 平台简介随语言变化，显示时现取，避免存档把某一种语言固化下来。 */
+    public static String hintFor(String id) {
+        if ("workbuddy".equals(id)) {
+            return Lang.s("每日 100 积分，连签 7 天共 1000");
+        }
+        if ("trae".equals(id)) {
+            return Lang.s("每日 100 积分，月底清零");
+        }
+        if ("qoder".equals(id)) {
+            return Lang.s("每日 100 Credits");
+        }
+        if ("minimax".equals(id)) {
+            return Lang.s("每日 400 积分，第 4/7 天 1000");
+        }
+        return "";
     }
 
     private Repo() {
@@ -230,45 +258,27 @@ public final class Repo {
 
         // WorkBuddy：登录在官网，签到由页面内脚本完成
         l.add(new Service(
-                "workbuddy", "WorkBuddy 加油站", "WB", "积分", 0xFF1A73E8,
+                "workbuddy", "WorkBuddy", "WB", "积分", 0xFF1A73E8,
                 "https://www.workbuddy.cn/", "https://www.workbuddy.cn/",
-                "https://www.workbuddy.cn", "api",
-                "每日 100 积分，连签 7 天共 1000"));
+                "https://www.workbuddy.cn", "api", ""));
 
         // Trae：接口直连（api.trae.cn）
         l.add(new Service(
-                "trae", "Trae 每日积分", "TR", "每日", 0xFF16A34A,
+                "trae", "Trae", "TR", "每日", 0xFF16A34A,
                 "https://www.trae.cn/", "https://www.trae.cn/",
-                "https://api.trae.cn", "api",
-                "每日 100 积分，月底清零"));
+                "https://api.trae.cn", "api", ""));
 
         // Qoder：接口直连（openapi.qoder.com.cn）
         l.add(new Service(
                 "qoder", "Qoder", "QD", "额度", 0xFF6366F1,
                 "https://qoder.com/", "https://qoder.com/",
-                "https://qoder.com", "api",
-                "每日 100 Credits"));
+                "https://qoder.com", "api", ""));
 
         // MiniMax Code：接口直连（agent.minimax.cn，MD5 签名）
         l.add(new Service(
                 "minimax", "MiniMax Code", "MM", "额度", 0xFFF05A28,
                 "https://agent.minimax.cn/", "https://agent.minimax.cn/",
-                "https://agent.minimax.cn", "api",
-                "每日 400 积分，第 4/7 天 1000"));
-
-        // 千问办公：每日 0 点服务端自动发放，打开页面即到账
-        l.add(new Service(
-                "qwenwork", "千问办公", "QW", "每日", 0xFFFF6A00,
-                "https://qwenwork.cn/app/", "https://qwenwork.cn/app/",
-                "", "visit",
-                "每日 100 积分，0 点自动发放"));
-
-        // 豆包工作：网页端仅展示额度，签到入口在桌面端
-        l.add(new Service(
-                "doubao", "豆包工作", "DB", "积分", 0xFF4E6EF2,
-                "https://www.doubao.com/work/", "https://www.doubao.com/work/",
-                "", "visit",
-                "每日 200 额度，网页端自动发放"));
+                "https://agent.minimax.cn", "api", ""));
 
         return l;
     }

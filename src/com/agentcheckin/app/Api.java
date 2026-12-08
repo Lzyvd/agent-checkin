@@ -23,10 +23,17 @@ public final class Api {
     public static class Out {
         public final int status;
         public final String msg;
+        /** 当次到账的积分数量，0 表示平台没有返回。 */
+        public final int credit;
 
         Out(int status, String msg) {
+            this(status, msg, 0);
+        }
+
+        Out(int status, String msg, int credit) {
             this.status = status;
             this.msg = msg;
+            this.credit = Math.max(0, credit);
         }
     }
 
@@ -34,8 +41,16 @@ public final class Api {
         return new Out(Service.ST_OK, m);
     }
 
+    private static Out ok(String m, int credit) {
+        return new Out(Service.ST_OK, m, credit);
+    }
+
     private static Out already(String m) {
         return new Out(Service.ST_ALREADY, m);
+    }
+
+    private static Out already(String m, int credit) {
+        return new Out(Service.ST_ALREADY, m, credit);
     }
 
     private static Out fail(String m) {
@@ -56,7 +71,7 @@ public final class Api {
 
     public static Out run(Service s, Cred c, boolean claim) {
         if (c == null || !c.valid()) {
-            return login("未保存登录状态");
+            return login(Lang.s("未保存登录状态"));
         }
         if ("trae".equals(s.id)) {
             return trae(s, c, claim);
@@ -70,7 +85,7 @@ public final class Api {
         if ("minimax".equals(s.id)) {
             return minimax(s, c, claim);
         }
-        return fail("该平台没有直连接口");
+        return fail(Lang.s("该平台没有直连接口"));
     }
 
     // ---------------- Trae ----------------
@@ -92,44 +107,46 @@ public final class Api {
         Http.R r = Http.req(s.apiHost + "/trae/api/v2/ug/checkin_credits/status",
                 "POST", c.cookie, h, "{}");
         if (r.code == -1) {
-            return fail("网络不通：" + r.body);
+            return fail(Lang.f("网络不通：%s", r.body));
         }
         JSONObject j = r.json();
         if (j == null) {
-            return fail("接口返回异常（HTTP " + r.code + "）");
+            return fail(Lang.f("接口返回异常（HTTP %s）", r.code));
         }
         int code = j.optInt("code", -1);
         if (r.code == 401 || r.code == 403 || code == 1001) {
             return login(token.length() == 0
-                    ? "没读到 Trae 登录令牌，请回登录页重新登录并保存"
-                    : "登录已失效，请重新登录 Trae");
+                    ? Lang.s("没读到 Trae 登录令牌，请回登录页重新登录并保存")
+                    : Lang.s("登录已失效，请重新登录 Trae"));
         }
         if (code != 0) {
-            return fail(j.optString("message", "接口返回 code=" + code));
+            return fail(j.optString("message", Lang.f("接口返回 code=%d", code)));
         }
         if (!j.optBoolean("enable", true)) {
-            return fail("Trae 当前没有开放签到活动");
+            return fail(Lang.s("Trae 当前没有开放签到活动"));
         }
         int credits = j.optInt("credits", -1);
-        String tail = credits >= 0 ? "（当前 " + credits + " 积分）" : "";
+        String tail = credits >= 0 ? Lang.f("（当前 %d 积分）", credits) : "";
         if (j.optBoolean("checked_in", false)) {
-            return already("今日已签到" + tail);
+            return already(Lang.s("今日已签到") + tail);
         }
         if (!claim) {
-            return new Out(Service.ST_NONE, "今日未签" + tail);
+            return new Out(Service.ST_NONE, Lang.s("今日未签") + tail);
         }
         Http.R r2 = Http.req(s.apiHost + "/trae/api/v2/ug/checkin_credits/claim",
                 "POST", c.cookie, h, "{}");
         JSONObject j2 = r2.json();
         if (j2 == null) {
-            return fail("领取返回异常（HTTP " + r2.code + "）");
+            return fail(Lang.f("领取返回异常（HTTP %s）", r2.code));
         }
         if (j2.optInt("code", -1) == 0) {
             JSONObject d = j2.optJSONObject("data");
             int got = d == null ? -1 : d.optInt("credits", -1);
-            return ok(got > 0 ? "签到成功，到账 " + got + " 积分" : "签到成功" + tail);
+            return got > 0
+                    ? ok(Lang.f("签到成功，到账 %d 积分", got), got)
+                    : ok(Lang.s("签到成功") + tail);
         }
-        return fail(j2.optString("message", "领取失败"));
+        return fail(j2.optString("message", Lang.s("领取失败")));
     }
 
     // ---------------- Qoder ----------------
@@ -171,9 +188,9 @@ public final class Api {
         }
         if (j == null) {
             if (r != null && (r.code == 401 || r.code == 403)) {
-                return login("Qoder 登录已失效，请回登录页重新登录并保存");
+                return login(Lang.s("Qoder 登录已失效，请回登录页重新登录并保存"));
             }
-            return fail("接口返回异常（HTTP " + (r == null ? "-" : r.code) + "）");
+            return fail(Lang.f("接口返回异常（HTTP %s）", r == null ? "-" : r.code));
         }
         JSONArray arr = j.optJSONArray("campaigns");
         if (arr == null) {
@@ -181,7 +198,7 @@ public final class Api {
             arr = d == null ? null : d.optJSONArray("campaigns");
         }
         if (arr == null) {
-            return fail("Qoder 未返回活动列表");
+            return fail(Lang.s("Qoder 未返回活动列表"));
         }
         int claimable = 0;
         int claimed = 0;
@@ -213,17 +230,22 @@ public final class Api {
                         JSONObject b = jc.optJSONObject("benefit");
                         int amt = b == null ? 0 : b.optInt("amount", 0);
                         boolean replayed = jc.optBoolean("replayed", false);
-                        return replayed
-                                ? already("今日已领取" + (amt > 0 ? "（" + amt + " Credits）" : ""))
-                                : ok("签到成功" + (amt > 0 ? "，到账 " + amt + " Credits" : ""));
+                        if (replayed) {
+                            return amt > 0
+                                    ? already(Lang.f("今日已领取（%d Credits）", amt), amt)
+                                    : already(Lang.s("今日已领取"));
+                        }
+                        return amt > 0
+                                ? ok(Lang.f("签到成功，到账 %d Credits", amt), amt)
+                                : ok(Lang.s("签到成功"));
                     }
                 }
             }
         }
         if (claimable == 0) {
-            return claimed > 0 ? already("今日已签到") : fail("当前没有可领取的活动");
+            return claimed > 0 ? already(Lang.s("今日已签到")) : fail(Lang.s("当前没有可领取的活动"));
         }
-        return new Out(Service.ST_NONE, "有 " + claimable + " 项可领取");
+        return new Out(Service.ST_NONE, Lang.f("有 %d 项可领取", claimable));
     }
 
     // ---------------- WorkBuddy ----------------
@@ -263,50 +285,55 @@ public final class Api {
         }
         if (j == null) {
             if (r != null && (r.code == 401 || r.code == 403)) {
-                return login("WorkBuddy 登录已失效，请回登录页重新登录并保存");
+                return login(Lang.s("WorkBuddy 登录已失效，请回登录页重新登录并保存"));
             }
-            return fail("接口返回异常（HTTP " + (r == null ? "-" : r.code) + "）");
+            return fail(Lang.f("接口返回异常（HTTP %s）", r == null ? "-" : r.code));
         }
         if (j.optInt("code", 0) != 0) {
-            return fail(j.optString("msg", "接口返回 code=" + j.optInt("code", -1)));
+            return fail(j.optString("msg", Lang.f("接口返回 code=%d", j.optInt("code", -1))));
         }
         JSONObject d = j.optJSONObject("data");
         if (d == null) {
             d = j;
         }
         if (d.has("active") && !d.optBoolean("active", true)) {
-            return fail("WorkBuddy 签到活动未开启");
+            return fail(Lang.s("WorkBuddy 签到活动未开启"));
         }
         int today = d.optInt("today_credit", d.optInt("todayCredits", 0));
         int streak = d.optInt("streak_days", d.optInt("streakDays", 0));
-        String tail = today > 0 ? "（今日 " + today + " 积分" : "";
-        if (streak > 0) {
-            tail += (today > 0 ? "，" : "（") + "连签 " + streak + " 天";
+        String tail = "";
+        if (today > 0 && streak > 0) {
+            tail = Lang.f("（今日 %d 积分，连签 %d 天）", today, streak);
+        } else if (today > 0) {
+            tail = Lang.f("（今日 %d 积分）", today);
+        } else if (streak > 0) {
+            tail = Lang.f("（连签 %d 天）", streak);
         }
-        tail = tail.length() > 0 ? tail + "）" : "";
         boolean done = d.optBoolean("today_checked_in", d.optBoolean("todayCheckedIn", false));
         if (done) {
-            return already("今日已签到" + tail);
+            return already(Lang.s("今日已签到") + tail, today);
         }
         if (!claim) {
-            return new Out(Service.ST_NONE, "今日未签" + tail);
+            return new Out(Service.ST_NONE, Lang.s("今日未签") + tail);
         }
         Map<String, String> h2 = heads(token, uid, domain, base);
         Http.R r2 = Http.req(base + prefix + "daily-checkin", "POST", c.cookie, h2, "{}");
         JSONObject j2 = r2.json();
         if (j2 == null) {
-            return fail("领取返回异常（HTTP " + r2.code + "）");
+            return fail(Lang.f("领取返回异常（HTTP %s）", r2.code));
         }
         int code2 = j2.optInt("code", -1);
         if (code2 == 10001 || j2.optString("msg", "").contains("已签")) {
-            return already("今日已签到");
+            return already(Lang.s("今日已签到"), today);
         }
         if (code2 == 0) {
             JSONObject d2 = j2.optJSONObject("data");
             int got = d2 == null ? 0 : d2.optInt("credit", d2.optInt("today_credit", 0));
-            return ok(got > 0 ? "签到成功，到账 " + got + " 积分" : "签到成功" + tail);
+            return got > 0
+                    ? ok(Lang.f("签到成功，到账 %d 积分", got), got)
+                    : ok(Lang.s("签到成功") + tail);
         }
-        return fail(j2.optString("msg", "领取失败 code=" + code2));
+        return fail(j2.optString("msg", Lang.f("领取失败 code=%d", code2)));
     }
 
     /** WorkBuddy 的令牌：优先用页面里钩到的真实 Authorization，其次存储里的字段。 */
@@ -366,30 +393,30 @@ public final class Api {
         Http.R r = signed(s.apiHost, "/minimax-cloud/api/v1/signin/status", token, uid,
                 c.cookie, "GET", null);
         if (r.code == -1) {
-            return fail("网络不通：" + r.body);
+            return fail(Lang.f("网络不通：%s", r.body));
         }
         if (r.code == 401 || r.code == 403) {
             return login(token.length() == 0
-                    ? "没读到 MiniMax 登录令牌，请回登录页重新登录并保存"
-                    : "登录已失效，请重新登录 MiniMax");
+                    ? Lang.s("没读到 MiniMax 登录令牌，请回登录页重新登录并保存")
+                    : Lang.s("登录已失效，请重新登录 MiniMax"));
         }
         JSONObject j = r.json();
         if (j == null) {
-            return fail("接口返回异常（HTTP " + r.code + "）");
+            return fail(Lang.f("接口返回异常（HTTP %s）", r.code));
         }
         JSONObject base = j.optJSONObject("base_resp");
         int sc = base == null ? 0 : base.optInt("status_code", 0);
         if (r.code == 401 || r.code == 403 || sc == 1022100011) {
-            return login("登录已失效，请重新登录 MiniMax");
+            return login(Lang.s("登录已失效，请重新登录 MiniMax"));
         }
         if (r.code == 400) {
             return login(token.length() == 0
-                    ? "没读到 MiniMax 登录令牌，请回登录页重新登录并保存"
-                    : "签名未被接受，请回登录页重新登录一次");
+                    ? Lang.s("没读到 MiniMax 登录令牌，请回登录页重新登录并保存")
+                    : Lang.s("签名未被接受，请回登录页重新登录一次"));
         }
         JSONObject data = j.optJSONObject("data");
         if (data == null) {
-            return fail(base == null ? "接口无数据" : base.optString("status_msg", "接口无数据"));
+            return fail(base == null ? Lang.s("接口无数据") : base.optString("status_msg", Lang.s("接口无数据")));
         }
         JSONArray days = data.optJSONArray("days");
         JSONObject today = null;
@@ -403,41 +430,42 @@ public final class Api {
             }
         }
         if (today == null) {
-            return fail("MiniMax 签到面板没有今日项（活动可能未开启）");
+            return fail(Lang.s("MiniMax 签到面板没有今日项（活动可能未开启）"));
         }
         int pts = today.optInt("points", 0);
         int day = today.optInt("day_no", 0);
-        String tail = "（第 " + day + " 天 · " + pts + " 积分）";
+        String tail = Lang.f("（第 %d 天 · %d 积分）", day, pts);
         int st = today.optInt("status", 0);
         if (st == 3) {
-            return already("今日已签到" + tail);
+            return already(Lang.s("今日已签到") + tail, pts);
         }
         if (st != 2) {
-            return fail("今日不可领取" + tail);
+            return fail(Lang.s("今日不可领取") + tail);
         }
         if (!claim) {
-            return new Out(Service.ST_NONE, "今日可领" + tail);
+            return new Out(Service.ST_NONE, Lang.s("今日可领") + tail);
         }
         Http.R r2 = signed(s.apiHost, "/minimax-cloud/api/v1/signin/claim", token, uid,
                 c.cookie, "POST", "{}");
         JSONObject j2 = r2.json();
         if (j2 == null) {
-            return fail("领取返回异常（HTTP " + r2.code + "）");
+            return fail(Lang.f("领取返回异常（HTTP %s）", r2.code));
         }
         JSONObject base2 = j2.optJSONObject("base_resp");
         if (r2.code == 401 || (base2 != null && base2.optInt("status_code", 0) == 1022100011)) {
-            return login("登录已失效，请重新登录 MiniMax");
+            return login(Lang.s("登录已失效，请重新登录 MiniMax"));
         }
         JSONObject d2 = j2.optJSONObject("data");
         int cr = d2 == null ? 0 : d2.optInt("claim_result", 0);
         if (cr == 1) {
             int got = d2.optInt("points", pts);
-            return ok("签到成功，到账 " + got + " 积分");
+            return ok(Lang.f("签到成功，到账 %d 积分", got), got);
         }
         if (cr == 2) {
-            return already("今日已签到");
+            return already(Lang.s("今日已签到"), pts);
         }
-        return fail(base2 == null ? "领取失败" : base2.optString("status_msg", "领取失败"));
+        return fail(base2 == null ? Lang.s("领取失败")
+                : base2.optString("status_msg", Lang.s("领取失败")));
     }
 
     // ---------------- 账户信息（昵称 + 余额） ----------------
@@ -454,6 +482,13 @@ public final class Api {
             if ("trae".equals(s.id)) {
                 traeBalance(s, c, p);
             } else if ("workbuddy".equals(s.id)) {
+                String nick = workbuddyName(c);
+                if (nick.length() > 0) {
+                    p.name = nick;
+                } else if (p.name != null && p.name.indexOf('@') > 0) {
+                    // 读不到昵称时宁可不显示，也不把邮箱这类账号信息摆出来
+                    p.name = "";
+                }
                 workbuddyBalance(s, c, p);
             } else if ("qoder".equals(s.id)) {
                 qoderProfile(s, c, p);
@@ -520,6 +555,80 @@ public final class Api {
             p.credit = fmtNum(remain);
             p.unit = "积分";
         }
+    }
+
+    /**
+     * WorkBuddy 的昵称：网页登录后会写在 sessionStorage 的 website-nickname，
+     * 账号接口 /console/accounts 里还有 enterpriseUserName / nickname。
+     * 都不行时退回凭据里的用户名，但不返回邮箱、手机号这类账号信息。
+     */
+    private static String workbuddyName(Cred c) {
+        String n = cleanName(c.kv.optString("S:website-nickname", c.kv.optString("website-nickname", "")));
+        if (n.length() > 0) {
+            return n;
+        }
+        String uid = c.kv.optString("S:website-userId", c.kv.optString("website-userId", ""));
+        if (uid.length() == 0) {
+            uid = c.find("userId", "user_id", "uid");
+        }
+        Map<String, String> h = heads(wbToken(c), uid, c.find("domain"), "https://www.workbuddy.cn");
+        Http.R r = Http.req("https://www.workbuddy.cn/console/accounts", "GET", c.cookie, h, null);
+        JSONObject j = r.json();
+        if (r.code != 200 || j == null) {
+            return "";
+        }
+        JSONObject d = j.optJSONObject("data");
+        if (d == null) {
+            d = j;
+        }
+        JSONArray arr = d.optJSONArray("accounts");
+        if (arr == null) {
+            arr = j.optJSONArray("accounts");
+        }
+        if (arr == null) {
+            return "";
+        }
+        JSONObject pick = null;
+        for (int i = 0; i < arr.length(); i++) {
+            JSONObject a = arr.optJSONObject(i);
+            if (a == null) {
+                continue;
+            }
+            if (uid.length() > 0 && uid.equals(a.optString("uid", ""))) {
+                pick = a;
+                break;
+            }
+            if (pick == null || a.optBoolean("lastLogin", false)) {
+                pick = a;
+            }
+        }
+        if (pick == null) {
+            return "";
+        }
+        String name = pick.optString("enterpriseUserName", "");
+        if (name.length() == 0) {
+            name = pick.optString("nickname", "");
+        }
+        return cleanName(name);
+    }
+
+    /** 昵称必须像昵称：不是邮箱、不是 11 位手机号、长度合理。 */
+    private static String cleanName(String v) {
+        if (v == null) {
+            return "";
+        }
+        String s = v.trim();
+        if (s.length() < 1 || s.length() > 32) {
+            return "";
+        }
+        if (s.indexOf('@') > 0 || s.matches("1\\d{10}")) {
+            return "";
+        }
+        if ("null".equalsIgnoreCase(s) || "undefined".equalsIgnoreCase(s)
+                || s.startsWith("{") || s.startsWith("[")) {
+            return "";
+        }
+        return s;
     }
 
     private static void workbuddyBalance(Service s, Cred c, Profile p) {

@@ -2,6 +2,7 @@ package com.agentcheckin.app;
 
 import android.app.Activity;
 import android.content.Intent;
+import android.graphics.drawable.ColorDrawable;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -17,11 +18,12 @@ import android.widget.TextView;
 import java.util.ArrayList;
 import java.util.List;
 
-/** 单 Activity + 三个页面，底部 MD3 导航栏。 */
+/** 单 Activity + 四个页面（首页 / 日历 / 记录 / 设置），底部 MD3 导航栏。 */
 public class MainActivity extends Activity implements HomePage.Callback, SettingsPage.Callback {
 
-    public static final String VERSION = "1.3.0";
+    public static final String VERSION = "1.4.0";
     private static final int REQ_WEB = 1001;
+    private static final int TABS = 4;
 
     private Theme t;
     private LinearLayout root;
@@ -36,9 +38,9 @@ public class MainActivity extends Activity implements HomePage.Callback, Setting
     private boolean profiling;
 
     private final Handler h = new Handler(Looper.getMainLooper());
-    private final LinearLayout[] pills = new LinearLayout[3];
-    private final ImageView[] icons = new ImageView[3];
-    private final TextView[] labels = new TextView[3];
+    private final LinearLayout[] pills = new LinearLayout[TABS];
+    private final ImageView[] icons = new ImageView[TABS];
+    private final TextView[] labels = new TextView[TABS];
 
     private final Runnable snackHide = new Runnable() {
         @Override
@@ -61,6 +63,7 @@ public class MainActivity extends Activity implements HomePage.Callback, Setting
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         Ui.init(this);
+        Lang.init(this);
         Theme.invalidate();
         t = Theme.get(this);
 
@@ -77,8 +80,9 @@ public class MainActivity extends Activity implements HomePage.Callback, Setting
     }
 
     private void applyBars() {
+        getWindow().setBackgroundDrawable(new ColorDrawable(t.surface));
         getWindow().setStatusBarColor(0);
-        getWindow().setNavigationBarColor(0);
+        getWindow().setNavigationBarColor(t.oled ? 0xFF000000 : 0);
         int flags = View.SYSTEM_UI_FLAG_LAYOUT_STABLE | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
                 | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION;
         if (!t.dark) {
@@ -114,11 +118,12 @@ public class MainActivity extends Activity implements HomePage.Callback, Setting
         body.addView(fab, flp);
 
         LinearLayout nav = Ui.row(this);
-        nav.setBackgroundColor(t.sContainer);
+        nav.setBackgroundColor(t.oled ? 0xFF0A0A0B : t.sContainer);
         nav.setPadding(0, Ui.dp(10), 0, Ui.dp(6));
-        nav.addView(navItem(0, R.drawable.ic_home, "首页"), Ui.weightH(64));
-        nav.addView(navItem(1, R.drawable.ic_history, "记录"), Ui.weightH(64));
-        nav.addView(navItem(2, R.drawable.ic_settings, "设置"), Ui.weightH(64));
+        nav.addView(navItem(0, R.drawable.ic_home, Lang.s("首页")), Ui.weightH(64));
+        nav.addView(navItem(1, R.drawable.ic_calendar, Lang.s("日历")), Ui.weightH(64));
+        nav.addView(navItem(2, R.drawable.ic_history, Lang.s("记录")), Ui.weightH(64));
+        nav.addView(navItem(3, R.drawable.ic_settings, Lang.s("设置")), Ui.weightH(64));
         root.addView(nav, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(80)));
     }
 
@@ -130,7 +135,7 @@ public class MainActivity extends Activity implements HomePage.Callback, Setting
         fabBox.setElevation(Ui.dp(3));
         Ui.pad(fabBox, 20, 0, 22, 0);
         fabBox.addView(Ui.icon(this, R.drawable.ic_list_check, t.onPrimaryContainer, 20));
-        TextView lbl = Ui.text(this, "一键签到", 14, t.onPrimaryContainer, true);
+        TextView lbl = Ui.text(this, Lang.s("一键签到"), 14, t.onPrimaryContainer, true);
         LinearLayout.LayoutParams llp = Ui.wrap();
         llp.leftMargin = Ui.dp(10);
         fabBox.addView(lbl, llp);
@@ -164,7 +169,7 @@ public class MainActivity extends Activity implements HomePage.Callback, Setting
     }
 
     private void updateNav() {
-        for (int i = 0; i < 3; i++) {
+        for (int i = 0; i < TABS; i++) {
             boolean on = i == tab;
             if (pills[i] == null) {
                 continue;
@@ -187,6 +192,12 @@ public class MainActivity extends Activity implements HomePage.Callback, Setting
                 fab.setVisibility(View.VISIBLE);
             }
         } else if (i == 1) {
+            home = null;
+            v = new CalendarPage(this, t).view();
+            if (fab != null) {
+                fab.setVisibility(View.GONE);
+            }
+        } else if (i == 2) {
             home = null;
             v = new HistoryPage(this, t, null).view();
             if (fab != null) {
@@ -214,11 +225,11 @@ public class MainActivity extends Activity implements HomePage.Callback, Setting
             return;
         }
         Store.prefs(this).edit().putBoolean(Store.K_GUIDED, true).apply();
-        Sheets.alert(this, t, "先登录一次，之后只点签到",
-                "每个平台第一次使用：点卡片进入登录页，用账号登录后按右上角「保存」。\n\n"
+        Sheets.alert(this, t, Lang.s("先登录一次，之后只点签到"),
+                Lang.s("每个平台第一次使用：点卡片进入登录页，用账号登录后按右上角「保存」。\n\n"
                         + "保存的是系统 WebView 里的 Cookie 和页面令牌，只留在本机。"
-                        + "之后点「签到」就会直接调用该平台的签到接口，不需要再打开页面。",
-                "知道了", null, null, null);
+                        + "之后点「签到」就会直接调用该平台的签到接口，不需要再打开页面。"),
+                Lang.s("知道了"), null, null, null);
     }
 
     // ---------- 首页回调 ----------
@@ -226,14 +237,14 @@ public class MainActivity extends Activity implements HomePage.Callback, Setting
     @Override
     public void checkin(Service s) {
         if (engine.isBusy()) {
-            snack("正在签到中，请稍候");
+            snack(Lang.s("正在签到中，请稍候"));
             return;
         }
         if (!Store.hasCred(this, s.id)) {
             login(s);
             return;
         }
-        snack("正在签到 · " + s.name);
+        snack(Lang.f("正在签到 · %s", s.name));
         engine.runOne(s, new CheckinEngine.Listener() {
             @Override
             public void onStart(Service x) {
@@ -269,24 +280,27 @@ public class MainActivity extends Activity implements HomePage.Callback, Setting
     @Override
     public void batchCheckin() {
         if (batchRunning || engine.isBusy()) {
-            snack("正在签到中，请稍候");
+            snack(Lang.s("正在签到中，请稍候"));
             return;
         }
         List<Service> all = Store.services(this);
         final List<Service> todo = new ArrayList<>();
         int noLogin = 0;
         for (Service s : all) {
-            if (s.doneToday()) {
+            if (!Store.hasCred(this, s.id)) {
+                // 没登录的平台不参与一键签到，也不计入进度
+                noLogin++;
                 continue;
             }
-            if (!Store.hasCred(this, s.id)) {
-                noLogin++;
+            if (s.doneToday()) {
                 continue;
             }
             todo.add(s);
         }
         if (todo.isEmpty()) {
-            snack(noLogin > 0 ? "还有 " + noLogin + " 个平台没登录，点卡片登录一次" : "今天已经全部签完");
+            snack(noLogin > 0
+                    ? Lang.f("还有 %d 个平台没登录，点卡片登录一次", noLogin)
+                    : Lang.s("今天已经全部签完"));
             return;
         }
         batchRunning = true;
@@ -301,7 +315,7 @@ public class MainActivity extends Activity implements HomePage.Callback, Setting
             @Override
             public void onStart(Service s) {
                 step++;
-                snack("正在签到 " + step + "/" + total + " · " + s.name);
+                snack(Lang.f("正在签到 %d/%d · %s", step, total, s.name));
             }
 
             @Override
@@ -319,8 +333,8 @@ public class MainActivity extends Activity implements HomePage.Callback, Setting
                 if (home != null) {
                     home.reload();
                 }
-                String tail = skip > 0 ? "（" + skip + " 个未登录已跳过）" : "";
-                snack("完成：" + ok + "/" + tt + " 个平台已签到" + tail);
+                String tail = skip > 0 ? Lang.f("（%d 个未登录已跳过）", skip) : "";
+                snack(Lang.f("完成：%d/%d 个平台已签到", ok, tt) + tail);
                 refreshProfiles();
             }
         });

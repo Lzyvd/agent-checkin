@@ -13,8 +13,9 @@ import java.util.List;
 /** 全部数据只落在本机 SharedPreferences，不上传任何服务器。 */
 public final class Store {
 
-    public static final String K_DARK = "dark";        // 0 跟随系统 / 1 浅色 / 2 深色
-    public static final String K_PALETTE = "palette";  // 0..3
+    public static final String K_DARK = "dark";        // 0 跟随系统 / 1 浅色 / 2 深色 / 3 纯黑
+    public static final String K_PALETTE = "palette";  // 0..7
+    public static final String K_LANG = "lang";        // 0 跟随系统 / 1 简 / 2 繁 / 3 EN
     public static final String K_DELAY = "delay";      // 秒
     public static final String K_AUTO = "auto";        // 启动后提示签到
     public static final String K_GUIDED = "guided";    // 是否看过引导
@@ -52,41 +53,65 @@ public final class Store {
         if (out.isEmpty()) {
             out.addAll(Repo.defaults());
         }
-        return migrate(out);
+        return migrate(c, out);
     }
 
-    /** 老版本存档里没有 apiHost / mode，这里按 id 用内置配置补齐，保留签到记录。 */
-    private static List<Service> migrate(List<Service> list) {
+    /**
+     * 老版本存档里没有 apiHost / mode，这里按 id 用内置配置补齐，保留签到记录。
+     * 平台下线后（千问办公、豆包工作）对应条目和本地凭据一并清掉。
+     */
+    private static List<Service> migrate(Context c, List<Service> list) {
         List<Service> defs = Repo.defaults();
+        List<Service> keep = new ArrayList<>();
+        List<String> dropped = new ArrayList<>();
         for (Service s : list) {
-            for (Service d : defs) {
-                if (!d.id.equals(s.id)) {
-                    continue;
+            Service d = null;
+            for (Service x : defs) {
+                if (x.id.equals(s.id)) {
+                    d = x;
+                    break;
                 }
-                if (s.apiHost == null || s.apiHost.length() == 0) {
-                    s.apiHost = d.apiHost;
-                }
-                if (s.mode == null || s.mode.length() == 0) {
-                    s.mode = d.mode;
-                }
-                if (s.checkinUrl == null || s.checkinUrl.length() == 0) {
-                    s.checkinUrl = d.checkinUrl;
-                }
-                if (s.loginUrl == null || s.loginUrl.length() == 0) {
-                    s.loginUrl = d.loginUrl;
-                }
-                if (s.name == null || s.name.length() == 0) {
-                    s.name = d.name;
-                }
-                if ("workbuddy".equals(d.id)) {
-                    // 旧版登录页指向 /app，会被重定向到官网首页，统一换成站点根地址
-                    s.loginUrl = d.loginUrl;
-                    s.checkinUrl = d.checkinUrl;
-                }
-                break;
             }
+            if (d == null) {
+                dropped.add(s.id);
+                continue;
+            }
+            if (s.apiHost == null || s.apiHost.length() == 0) {
+                s.apiHost = d.apiHost;
+            }
+            if (s.mode == null || s.mode.length() == 0) {
+                s.mode = d.mode;
+            }
+            if (s.checkinUrl == null || s.checkinUrl.length() == 0) {
+                s.checkinUrl = d.checkinUrl;
+            }
+            if (s.loginUrl == null || s.loginUrl.length() == 0) {
+                s.loginUrl = d.loginUrl;
+            }
+            if (s.name == null || s.name.length() == 0) {
+                s.name = d.name;
+            }
+            if ("workbuddy".equals(d.id)) {
+                // 旧版登录页指向 /app，会被重定向到官网首页，统一换成站点根地址
+                s.loginUrl = d.loginUrl;
+                s.checkinUrl = d.checkinUrl;
+            }
+            if (!d.name.equals(s.name)) {
+                s.name = d.name;
+            }
+            keep.add(s);
         }
-        return list;
+        if (!dropped.isEmpty()) {
+            SharedPreferences.Editor e = prefs(c).edit();
+            for (String id : dropped) {
+                e.remove(K_CRED + id).remove(K_PROF + id);
+            }
+            e.apply();
+        }
+        if (!dropped.isEmpty() || keep.size() != list.size()) {
+            saveServices(c, keep);
+        }
+        return keep;
     }
 
     public static void saveServices(Context c, List<Service> list) {
@@ -117,6 +142,17 @@ public final class Store {
         return null;
     }
 
+    /** 已登录（保存过凭据）的平台。 */
+    public static List<Service> signedIn(Context c) {
+        List<Service> out = new ArrayList<>();
+        for (Service s : services(c)) {
+            if (hasCred(c, s.id)) {
+                out.add(s);
+            }
+        }
+        return out;
+    }
+
     // ---------- 登录态（Cookie + 页面存储） ----------
 
     public static Cred cred(Context c, String id) {
@@ -133,6 +169,7 @@ public final class Store {
 
     public static void clearCred(Context c, String id) {
         prefs(c).edit().remove(K_CRED + id).remove(K_PROF + id).apply();
+        resetStatus(c, id);
     }
 
     public static void clearAllCred(Context c) {
@@ -143,6 +180,29 @@ public final class Store {
             }
         }
         e.apply();
+        List<Service> list = services(c);
+        for (Service s : list) {
+            s.lastStatus = Service.ST_NONE;
+            s.lastTime = 0L;
+            s.lastMsg = "";
+            s.lastCredit = 0;
+        }
+        saveServices(c, list);
+    }
+
+    /** 退出登录后把「已签到」标记清掉，首页才会重新显示「登录」。 */
+    private static void resetStatus(Context c, String id) {
+        List<Service> list = services(c);
+        for (Service s : list) {
+            if (s.id.equals(id)) {
+                s.lastStatus = Service.ST_NONE;
+                s.lastTime = 0L;
+                s.lastMsg = "";
+                s.lastCredit = 0;
+                break;
+            }
+        }
+        saveServices(c, list);
     }
 
     // ---------- 账户信息（昵称 + 余额） ----------
@@ -179,6 +239,11 @@ public final class Store {
     }
 
     public static void addHistory(Context c, Service s, int status, String msg) {
+        addHistory(c, s, status, msg, 0);
+    }
+
+    /** credit 为当次到账的积分数量，0 表示平台没有返回。 */
+    public static void addHistory(Context c, Service s, int status, String msg, int credit) {
         JSONArray old = history(c);
         JSONArray next = new JSONArray();
         try {
@@ -188,8 +253,9 @@ public final class Store {
             o.put("t", System.currentTimeMillis());
             o.put("st", status);
             o.put("msg", msg == null ? "" : msg);
+            o.put("cr", Math.max(0, credit));
             next.put(o);
-            for (int i = 0; i < old.length() && i < 199; i++) {
+            for (int i = 0; i < old.length() && i < 399; i++) {
                 next.put(old.get(i));
             }
         } catch (Exception ignored) {
@@ -199,6 +265,63 @@ public final class Store {
 
     public static void clearHistory(Context c) {
         prefs(c).edit().putString(K_HISTORY, "[]").apply();
+    }
+
+    /** 某天的历史条目，按时间正序。 */
+    public static List<JSONObject> historyOf(Context c, int year, int month, int day) {
+        List<JSONObject> out = new ArrayList<>();
+        JSONArray arr = history(c);
+        for (int i = arr.length() - 1; i >= 0; i--) {
+            JSONObject o = arr.optJSONObject(i);
+            if (o == null) {
+                continue;
+            }
+            Calendar k = Calendar.getInstance();
+            k.setTimeInMillis(o.optLong("t", 0));
+            if (k.get(Calendar.YEAR) == year && k.get(Calendar.MONTH) + 1 == month
+                    && k.get(Calendar.DAY_OF_MONTH) == day) {
+                out.add(o);
+            }
+        }
+        return out;
+    }
+
+    /** 某天所有平台到账积分之和。 */
+    public static int creditOfDay(Context c, int year, int month, int day) {
+        int sum = 0;
+        for (JSONObject o : historyOf(c, year, month, day)) {
+            if (o.optInt("st", Service.ST_NONE) == Service.ST_OK
+                    || o.optInt("st", Service.ST_NONE) == Service.ST_ALREADY) {
+                sum += Math.max(0, o.optInt("cr", 0));
+            }
+        }
+        return sum;
+    }
+
+    public static int creditToday(Context c) {
+        Calendar k = Calendar.getInstance();
+        int sum = creditOfDay(c, k.get(Calendar.YEAR), k.get(Calendar.MONTH) + 1,
+                k.get(Calendar.DAY_OF_MONTH));
+        if (sum == 0) {
+            // 老版本的历史条目没有拆分数量，用平台上一次的结果兜底
+            for (Service s : services(c)) {
+                if (s.doneToday()) {
+                    sum += Math.max(0, s.lastCredit);
+                }
+            }
+        }
+        return sum;
+    }
+
+    /** 某天是否签到过（任一个平台成功即算）。 */
+    public static boolean signedOn(Context c, int year, int month, int day) {
+        for (JSONObject o : historyOf(c, year, month, day)) {
+            int st = o.optInt("st", Service.ST_NONE);
+            if (st == Service.ST_OK || st == Service.ST_ALREADY) {
+                return true;
+            }
+        }
+        return false;
     }
 
     public static boolean isToday(long t) {
@@ -222,7 +345,7 @@ public final class Store {
         then.setTimeInMillis(t);
         String hm = String.format("%02d:%02d", then.get(Calendar.HOUR_OF_DAY), then.get(Calendar.MINUTE));
         if (isToday(t)) {
-            return "今天 " + hm;
+            return Lang.s("今天") + " " + hm;
         }
         boolean yesterday = false;
         Calendar y = Calendar.getInstance();
@@ -232,7 +355,11 @@ public final class Store {
             yesterday = true;
         }
         if (yesterday) {
-            return "昨天 " + hm;
+            return Lang.s("昨天") + " " + hm;
+        }
+        if (Lang.isEn()) {
+            return Lang.monthDay(then.get(Calendar.YEAR), then.get(Calendar.MONTH) + 1,
+                    then.get(Calendar.DAY_OF_MONTH)) + " " + hm;
         }
         return String.format("%d-%02d-%02d %s", then.get(Calendar.YEAR),
                 then.get(Calendar.MONTH) + 1, then.get(Calendar.DAY_OF_MONTH), hm);
@@ -240,8 +367,7 @@ public final class Store {
 
     public static String todayLabel() {
         Calendar c = Calendar.getInstance();
-        String[] w = {"周日", "周一", "周二", "周三", "周四", "周五", "周六"};
-        return (c.get(Calendar.MONTH) + 1) + "月" + c.get(Calendar.DAY_OF_MONTH) + "日 · "
-                + w[c.get(Calendar.DAY_OF_WEEK) - 1];
+        return Lang.fullDate(c.get(Calendar.YEAR), c.get(Calendar.MONTH) + 1,
+                c.get(Calendar.DAY_OF_MONTH), c.get(Calendar.DAY_OF_WEEK));
     }
 }

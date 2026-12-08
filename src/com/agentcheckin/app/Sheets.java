@@ -116,7 +116,7 @@ public final class Sheets {
         LinearLayout bar = Ui.row(act);
         bar.setGravity(Gravity.CENTER_VERTICAL | Gravity.END);
         bar.setPadding(0, Ui.dp(22), 0, 0);
-        bar.addView(Widgets.button(act, t, "取消", Widgets.TEXT, true, v -> d.dismiss()));
+        bar.addView(Widgets.button(act, t, Lang.s("取消"), Widgets.TEXT, true, v -> d.dismiss()));
         TextView ok = Widgets.button(act, t, posLabel, Widgets.TEXT, true, v -> {
             String s = et.getText().toString();
             d.dismiss();
@@ -141,6 +141,38 @@ public final class Sheets {
             w.setDimAmount(0.4f);
             w.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
             w.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE);
+        }
+        return d;
+    }
+
+    /** 自定义内容卡片：居中的圆角面板，内容由调用方自己排。 */
+    public static Dialog panel(Activity act, Theme t, View content) {
+        final Dialog d = new Dialog(act, R.style.DialogTheme);
+        LinearLayout panel = Ui.column(act);
+        panel.setBackground(Ui.round(t.dark ? t.sHigh : t.sContainer, 28));
+        Ui.pad(panel, 22, 22, 22, 14);
+        panel.addView(content);
+
+        LinearLayout bar = Ui.row(act);
+        bar.setGravity(Gravity.END);
+        bar.setPadding(0, Ui.dp(14), 0, 0);
+        bar.addView(Widgets.button(act, t, Lang.s("完成"), Widgets.TEXT, true, v -> d.dismiss()));
+        panel.addView(bar);
+
+        ScrollView sc = new ScrollView(act);
+        sc.setVerticalScrollBarEnabled(false);
+        sc.addView(panel);
+
+        d.setContentView(sc);
+        d.show();
+        Window w = d.getWindow();
+        if (w != null) {
+            w.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+            w.setLayout((int) (act.getResources().getDisplayMetrics().widthPixels * 0.90f),
+                    ViewGroup.LayoutParams.WRAP_CONTENT);
+            w.setGravity(Gravity.CENTER);
+            w.setDimAmount(0.45f);
+            w.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
         }
         return d;
     }

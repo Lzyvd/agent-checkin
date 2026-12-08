@@ -27,6 +27,8 @@ public class Service {
     public int lastStatus = ST_NONE;
     public long lastTime = 0L;
     public String lastMsg = "";
+    /** 最近一次签到当天到账的积分（0 表示平台没返回数量）。 */
+    public int lastCredit = 0;
 
     public Service() {
     }
@@ -52,15 +54,15 @@ public class Service {
 
     public String statusText() {
         if (doneToday()) {
-            return lastStatus == ST_ALREADY ? "今日已签" : "签到成功";
+            return lastStatus == ST_ALREADY ? Lang.s("今日已签") : Lang.s("签到成功");
         }
         if (lastStatus == ST_LOGIN) {
-            return "需要登录";
+            return Lang.s("需要登录");
         }
         if (lastStatus == ST_FAIL && Store.isToday(lastTime)) {
-            return "签到失败";
+            return Lang.s("签到失败");
         }
-        return "今日未签";
+        return Lang.s("今日未签");
     }
 
     public Service copy() {
@@ -79,6 +81,7 @@ public class Service {
         s.lastStatus = lastStatus;
         s.lastTime = lastTime;
         s.lastMsg = lastMsg;
+        s.lastCredit = lastCredit;
         return s;
     }
 
@@ -99,6 +102,7 @@ public class Service {
             o.put("lastStatus", lastStatus);
             o.put("lastTime", lastTime);
             o.put("lastMsg", lastMsg);
+            o.put("lastCredit", lastCredit);
         } catch (JSONException ignored) {
         }
         return o;
@@ -120,6 +124,7 @@ public class Service {
         s.lastStatus = o.optInt("lastStatus", ST_NONE);
         s.lastTime = o.optLong("lastTime", 0L);
         s.lastMsg = o.optString("lastMsg", "");
+        s.lastCredit = o.optInt("lastCredit", 0);
         return s;
     }
 }

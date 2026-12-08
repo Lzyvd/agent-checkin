@@ -67,15 +67,16 @@ public class HomePage {
         bar.addView(date);
 
         LinearLayout titleRow = Ui.row(act);
-        TextView h1 = Ui.text(act, "签到中心", 28, t.onSurface, true);
+        TextView h1 = Ui.text(act, Lang.s("签到中心"), 28, t.onSurface, true);
         titleRow.addView(h1, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        titleRow.addView(Widgets.iconButton(act, t, R.drawable.ic_refresh, t.onSurfaceVariant, "刷新", v -> reload()));
+        titleRow.addView(Widgets.iconButton(act, t, R.drawable.ic_refresh, t.onSurfaceVariant,
+                Lang.s("刷新"), v -> reload()));
         LinearLayout.LayoutParams trp = Ui.match();
         trp.topMargin = Ui.dp(2);
         bar.addView(titleRow, trp);
 
-        bar.addView(Ui.text(act, "登录一次，之后一键领完当日免费额度", 12.5f, t.onSurfaceVariant, false),
-                withTop(4));
+        bar.addView(Ui.text(act, Lang.s("登录一次，之后一键领完当日免费额度"), 12.5f,
+                t.onSurfaceVariant, false), withTop(4));
         return bar;
     }
 
@@ -99,36 +100,48 @@ public class HomePage {
     }
 
     private View buildOverview(List<Service> list) {
+        int logged = 0;
         int done = 0;
         for (Service s : list) {
+            if (!Store.hasCred(act, s.id)) {
+                continue;
+            }
+            logged++;
             if (s.doneToday()) {
                 done++;
             }
         }
-        int total = Math.max(1, list.size());
+        int credit = Store.creditToday(act);
 
         LinearLayout card = Ui.column(act);
         card.setBackground(Ui.round(t.primaryContainer, 28));
         Ui.pad(card, 22, 20, 22, 20);
 
         LinearLayout head = Ui.row(act);
-        head.addView(Ui.text(act, "今日进度", 12.5f, Ui.alpha(t.onPrimaryContainer, 0.78f), true),
+        head.addView(Ui.text(act, Lang.s("今日进度"), 12.5f, Ui.alpha(t.onPrimaryContainer, 0.78f), true),
                 new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        head.addView(Widgets.chip(act, t, done >= list.size() && done > 0 ? "今日已完成" : "进行中",
+        head.addView(Widgets.chip(act, t,
+                logged > 0 && done >= logged ? Lang.s("今日已完成") : Lang.s("进行中"),
                 Ui.alpha(t.onPrimaryContainer, 0.12f), t.onPrimaryContainer));
         card.addView(head);
 
         LinearLayout numRow = Ui.row(act);
         numRow.setGravity(Gravity.CENTER_VERTICAL);
         TextView big = Ui.text(act, String.valueOf(done), 40, t.onPrimaryContainer, true);
-        TextView small = Ui.text(act, " / " + list.size(), 17, Ui.alpha(t.onPrimaryContainer, 0.65f), false);
+        TextView small = Ui.text(act, " / " + logged, 17, Ui.alpha(t.onPrimaryContainer, 0.65f), false);
         numRow.addView(big);
         LinearLayout.LayoutParams slp = Ui.wrap();
         slp.leftMargin = Ui.dp(2);
         numRow.addView(small, slp);
-        TextView right = Ui.text(act,
-                done >= list.size() && done > 0 ? "全部完成" : "还剩 " + (list.size() - done) + " 个平台",
-                12.5f, Ui.alpha(t.onPrimaryContainer, 0.8f), false);
+        String rightText;
+        if (logged == 0) {
+            rightText = Lang.s("先登录一个平台");
+        } else if (done >= logged) {
+            rightText = Lang.s("全部完成");
+        } else {
+            rightText = Lang.f("还需完成 %d 个", logged - done);
+        }
+        TextView right = Ui.text(act, rightText, 12.5f, Ui.alpha(t.onPrimaryContainer, 0.8f), false);
         right.setGravity(Gravity.CENTER_VERTICAL | Gravity.END);
         numRow.addView(right, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         LinearLayout.LayoutParams nlp = new LinearLayout.LayoutParams(
@@ -137,14 +150,23 @@ public class HomePage {
         card.addView(numRow, nlp);
 
         ProgressLine pl = new ProgressLine(act, Ui.alpha(t.onPrimaryContainer, 0.18f), t.onPrimaryContainer);
-        pl.setRatio((float) done / total);
+        pl.setRatio(logged == 0 ? 0f : (float) done / logged);
         LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(7));
         plp.topMargin = Ui.dp(14);
         card.addView(pl, plp);
 
-        TextView tip = Ui.text(act, "已是登录态的平台点「签到」直接调接口，几秒出结果", 11.5f,
-                Ui.alpha(t.onPrimaryContainer, 0.7f), false);
-        tip.setPadding(0, Ui.dp(12), 0, 0);
+        if (credit > 0) {
+            TextView cr = Ui.text(act, Lang.f("今日到账 %s 积分", String.valueOf(credit)), 12,
+                    Ui.alpha(t.onPrimaryContainer, 0.9f), true);
+            cr.setPadding(0, Ui.dp(12), 0, 0);
+            card.addView(cr);
+        }
+
+        TextView tip = Ui.text(act, logged == 0
+                        ? Lang.s("还没有登录任何平台，点下面的卡片登录一次")
+                        : Lang.s("已是登录态的平台点「签到」直接调接口，几秒出结果"),
+                11.5f, Ui.alpha(t.onPrimaryContainer, 0.7f), false);
+        tip.setPadding(0, credit > 0 ? Ui.dp(4) : Ui.dp(12), 0, 0);
         card.addView(tip);
         return card;
     }
@@ -152,7 +174,7 @@ public class HomePage {
     private void buildSectionHeader(List<Service> list) {
         LinearLayout row = Ui.row(act);
         row.setPadding(0, Ui.dp(26), 0, Ui.dp(10));
-        row.addView(Ui.text(act, "全部平台", 16, t.onSurface, true),
+        row.addView(Ui.text(act, Lang.s("全部平台"), 16, t.onSurface, true),
                 new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         int logged = 0;
         for (Service s : list) {
@@ -160,7 +182,8 @@ public class HomePage {
                 logged++;
             }
         }
-        row.addView(Ui.text(act, "已登录 " + logged + "/" + list.size(), 12, t.onSurfaceVariant, false));
+        row.addView(Ui.text(act, Lang.f("已登录 %d/%d", logged, list.size()), 12,
+                t.onSurfaceVariant, false));
         body.addView(row);
     }
 
@@ -185,7 +208,7 @@ public class HomePage {
         name.setEllipsize(android.text.TextUtils.TruncateAt.END);
         col.addView(name);
 
-        // 第二行：账号（左） + 余额（右）。两者都没有就不占位。
+        // 第二行：用户名（左） + 余额（右）。两者都没有就不占位。
         if (p.hasName() || p.hasCredit()) {
             LinearLayout info = Ui.row(act);
             if (p.hasName()) {
@@ -222,7 +245,7 @@ public class HomePage {
             LinearLayout box = Ui.row(act);
             box.setGravity(Gravity.CENTER);
             box.addView(Ui.icon(act, R.drawable.ic_check, t.primary, 16));
-            TextView chip = Widgets.chip(act, t, "已签到", Ui.alpha(t.primary, 0.10f), t.primary);
+            TextView chip = Widgets.chip(act, t, Lang.s("已签到"), Ui.alpha(t.primary, 0.10f), t.primary);
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT, Ui.dp(26));
             lp.leftMargin = Ui.dp(4);
@@ -233,7 +256,7 @@ public class HomePage {
             row.addView(box, blp);
         } else {
             boolean logged = Store.hasCred(act, s.id);
-            TextView btn = Widgets.button(act, t, logged ? "签到" : "登录",
+            TextView btn = Widgets.button(act, t, logged ? Lang.s("签到") : Lang.s("登录"),
                     logged ? Widgets.TONAL : Widgets.FILLED, true,
                     v -> {
                         if (logged) {
@@ -255,20 +278,21 @@ public class HomePage {
 
     private String subtitle(Service s) {
         if (s.doneToday()) {
-            String m = s.lastMsg != null && s.lastMsg.length() > 0 ? s.lastMsg : "今日已签";
+            String m = s.lastMsg != null && s.lastMsg.length() > 0 ? s.lastMsg : Lang.s("今日已签");
             return m + " · " + Store.prettyTime(s.lastTime);
         }
         if (!Store.hasCred(act, s.id)) {
-            return "未登录 · 先点「登录」保存一次";
+            return Lang.s("未登录 · 先点「登录」保存一次");
         }
         if (s.lastStatus == Service.ST_LOGIN) {
-            return "登录已过期 · 点「登录」重新保存";
+            return Lang.s("登录已过期 · 点「登录」重新保存");
         }
         if (s.lastStatus == Service.ST_FAIL && Store.isToday(s.lastTime)) {
-            String m = s.lastMsg != null && s.lastMsg.length() > 0 ? s.lastMsg : "签到失败";
-            return m + " · 可重试";
+            String m = s.lastMsg != null && s.lastMsg.length() > 0 ? s.lastMsg : Lang.s("签到失败");
+            return m + Lang.s(" · 可重试");
         }
-        return s.hint != null && s.hint.length() > 0 ? s.hint : "已登录，点「签到」领今日额度";
+        String hint = Repo.hintFor(s.id);
+        return hint.length() > 0 ? hint : Lang.s("已登录，点「签到」领今日额度");
     }
 
     private LinearLayout.LayoutParams withCard() {
@@ -280,7 +304,8 @@ public class HomePage {
     private View buildFooter() {
         LinearLayout f = Ui.column(act);
         f.setPadding(0, Ui.dp(18), 0, 0);
-        TextView a = Ui.text(act, "签到请求直接发往各平台官方域名，Cookie 只保存在本机。", 11, t.onSurfaceVariant, false);
+        TextView a = Ui.text(act, Lang.s("签到请求直接发往各平台官方域名，Cookie 只保存在本机。"),
+                11, t.onSurfaceVariant, false);
         a.setGravity(Gravity.CENTER);
         f.addView(a, Ui.match());
         return f;

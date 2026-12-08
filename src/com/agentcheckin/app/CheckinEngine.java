@@ -20,7 +20,7 @@ import java.util.concurrent.Executors;
 /**
  * 签到执行器。
  * · 有直连接口的平台：后台线程带 Cookie / 令牌调官方 API，几十毫秒出结果；
- * · 只有页面入口的平台：隐藏 WebView 打开一次，让页面自己完成发放。
+ * · WorkBuddy：隐藏 WebView 停在官网，用页面自己的登录态执行签到脚本。
  */
 public class CheckinEngine {
 
@@ -191,7 +191,7 @@ public class CheckinEngine {
                 }
                 h.post(() -> {
                     if (!cancelled && current == s) {
-                        deliver(out.status, out.msg);
+                        deliver(out.status, out.msg, out.credit);
                     }
                 });
             });
@@ -209,12 +209,12 @@ public class CheckinEngine {
                 web.stopLoading();
                 web.loadUrl("https://www.workbuddy.cn/");
             } catch (Exception e) {
-                deliver(Service.ST_FAIL, "页面打不开");
+                deliver(Service.ST_FAIL, Lang.s("页面打不开"), 0);
             }
         }, 120);
         h.postDelayed(() -> {
             if (current == s) {
-                deliver(Service.ST_FAIL, "页面加载超时，请检查网络");
+                deliver(Service.ST_FAIL, Lang.s("页面加载超时，请检查网络"), 0);
             }
         }, 32000);
     }
@@ -224,7 +224,7 @@ public class CheckinEngine {
         if (s == null) {
             return;
         }
-        WebCheckin.start(web, true, (status, msg, name, credit) -> {
+        WebCheckin.start(web, true, (status, msg, name, credit, earn) -> {
             if (cancelled || current != s) {
                 return;
             }
@@ -240,7 +240,7 @@ public class CheckinEngine {
             if (!p.empty()) {
                 Store.saveProfile(act, s.id, p);
             }
-            deliver(status, msg);
+            deliver(status, msg, earn);
         });
     }
 
@@ -248,7 +248,7 @@ public class CheckinEngine {
 
     private void visit(Service s) {
         if (s.checkinUrl == null || s.checkinUrl.length() == 0) {
-            deliver(Service.ST_FAIL, "没有配置页面地址");
+            deliver(Service.ST_FAIL, Lang.s("没有配置页面地址"), 0);
             return;
         }
         h.postDelayed(() -> {
@@ -259,7 +259,7 @@ public class CheckinEngine {
                 web.stopLoading();
                 web.loadUrl(s.checkinUrl);
             } catch (Exception e) {
-                deliver(Service.ST_FAIL, "页面打不开");
+                deliver(Service.ST_FAIL, Lang.s("页面打不开"), 0);
             }
         }, 120);
         h.postDelayed(() -> {
@@ -300,28 +300,25 @@ public class CheckinEngine {
             String st = o == null ? "ERR" : o.optString("s", "ERR");
             String m = o == null ? "" : o.optString("m", "");
             if ("OK".equals(st)) {
-                deliver(Service.ST_OK, m.length() > 0 ? "页面确认：" + m : "页面已确认签到");
+                deliver(Service.ST_OK, m.length() > 0
+                        ? Lang.s("页面确认：") + m : Lang.s("页面已确认签到"), 0);
                 return;
             }
             if ("LOGIN".equals(st)) {
-                deliver(Service.ST_LOGIN, "登录已失效，请重新登录");
+                deliver(Service.ST_LOGIN, Lang.s("登录已失效，请重新登录"), 0);
                 return;
             }
             if (clicked) {
-                deliver(Service.ST_OK, "已在页面触发签到");
-                return;
-            }
-            if ("qwenwork".equals(s.id)) {
-                deliver(Service.ST_OK, "已打开页面，每日额度由服务端自动发放");
+                deliver(Service.ST_OK, Lang.s("已在页面触发签到"), 0);
             } else {
-                deliver(Service.ST_FAIL, "网页端没有签到入口，需在桌面端签到");
+                deliver(Service.ST_FAIL, Lang.s("网页端没有签到入口，需在桌面端签到"), 0);
             }
         });
     }
 
     // ---------- 结果 ----------
 
-    private void deliver(int status, String msg) {
+    private void deliver(int status, String msg, int credit) {
         if (current == null) {
             return;
         }
@@ -329,8 +326,9 @@ public class CheckinEngine {
         s.lastStatus = status;
         s.lastTime = System.currentTimeMillis();
         s.lastMsg = msg == null ? "" : msg;
+        s.lastCredit = Math.max(0, credit);
         Store.updateService(act, s);
-        Store.addHistory(act, s, status, msg);
+        Store.addHistory(act, s, status, msg, credit);
         if (status == Service.ST_OK || status == Service.ST_ALREADY) {
             okCount++;
         }

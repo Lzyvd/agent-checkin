@@ -38,9 +38,9 @@ public final class Update {
                 Http.R r = Http.req(API, "GET", null, h, null);
                 JSONObject j = r.json();
                 if (r.code == 404) {
-                    err = "仓库还没有发布版本";
+                    err = Lang.s("仓库还没有发布版本");
                 } else if (r.code != 200 || j == null) {
-                    err = "GitHub 返回 HTTP " + r.code;
+                    err = Lang.s("GitHub 返回 HTTP ") + r.code;
                 } else {
                     tag = j.optString("tag_name", "");
                     notes = j.optString("body", "");
