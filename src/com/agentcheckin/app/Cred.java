@@ -131,6 +131,155 @@ public class Cred {
         return longOne == null ? "" : longOne;
     }
 
+    /**
+     * 从页面存储里推断「这个人叫什么」。
+     * 顺序：常见昵称键 → 嵌套 JSON → JWT 载荷里的 email/name → 保存时记下的 account。
+     */
+    public String displayName() {
+        String[] keys = {"nickname", "nickName", "displayName", "display_name",
+                "username", "userName", "user_name", "preferred_username",
+                "accountName", "account_name", "email", "mail",
+                "mobile", "phone", "uin", "account"};
+        for (String k : keys) {
+            String v = valueOf(k);
+            if (looksLikeName(v)) {
+                return trim(v);
+            }
+        }
+        String jwt = jwtName();
+        if (looksLikeName(jwt)) {
+            return trim(jwt);
+        }
+        if (looksLikeName(account)) {
+            return trim(account);
+        }
+        return "";
+    }
+
+    /** 精确键名优先，其次是 JSON 文本里的同名键。 */
+    private String valueOf(String key) {
+        java.util.Iterator<String> it = kv.keys();
+        while (it.hasNext()) {
+            String k = it.next();
+            String bare = k.length() > 2 && (k.charAt(0) == 'L' || k.charAt(0) == 'S')
+                    && k.charAt(1) == ':' ? k.substring(2) : k;
+            if (!bare.equalsIgnoreCase(key)) {
+                continue;
+            }
+            String v = kv.optString(k, "");
+            if (v.length() > 0 && v.charAt(0) != '{' && v.charAt(0) != '[') {
+                return v;
+            }
+        }
+        it = kv.keys();
+        while (it.hasNext()) {
+            String v = kv.optString(it.next(), "");
+            if (v.startsWith("{")) {
+                String deep = scanExact(v, key, 0);
+                if (deep.length() > 0) {
+                    return deep;
+                }
+            }
+        }
+        return "";
+    }
+
+    private static String scanExact(String json, String key, int depth) {
+        if (depth > 4 || json == null || json.length() == 0) {
+            return "";
+        }
+        try {
+            JSONObject o = new JSONObject(json);
+            java.util.Iterator<String> it = o.keys();
+            while (it.hasNext()) {
+                String k = it.next();
+                if (k.equalsIgnoreCase(key)) {
+                    Object v = o.opt(k);
+                    if (v instanceof String || v instanceof Number) {
+                        String s = String.valueOf(v);
+                        if (s.length() > 0 && !"null".equalsIgnoreCase(s)) {
+                            return s;
+                        }
+                    }
+                }
+            }
+            it = o.keys();
+            while (it.hasNext()) {
+                Object v = o.opt(it.next());
+                if (v instanceof JSONObject) {
+                    String r = scanExact(v.toString(), key, depth + 1);
+                    if (r.length() > 0) {
+                        return r;
+                    }
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        return "";
+    }
+
+    /** 很多平台把 JWT 直接放在 localStorage，载荷里通常有 email / name。 */
+    private String jwtName() {
+        java.util.Iterator<String> it = kv.keys();
+        while (it.hasNext()) {
+            String v = kv.optString(it.next(), "");
+            if (v.length() < 24 || !v.startsWith("eyJ") || v.indexOf('.') < 20) {
+                continue;
+            }
+            String claims = jwtPayload(v);
+            if (claims == null) {
+                continue;
+            }
+            for (String k : new String[]{"email", "preferred_username", "name", "nickname", "username"}) {
+                String hit = scanExact(claims, k, 0);
+                if (looksLikeName(hit)) {
+                    return hit;
+                }
+            }
+        }
+        return "";
+    }
+
+    private static String jwtPayload(String token) {
+        try {
+            int a = token.indexOf('.');
+            int b = token.indexOf('.', a + 1);
+            if (a < 0 || b < 0) {
+                return null;
+            }
+            String part = token.substring(a + 1, b);
+            byte[] raw = android.util.Base64.decode(part,
+                    android.util.Base64.URL_SAFE | android.util.Base64.NO_PADDING
+                            | android.util.Base64.NO_WRAP);
+            String json = new String(raw, java.nio.charset.StandardCharsets.UTF_8);
+            return json.startsWith("{") ? json : null;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private static boolean looksLikeName(String v) {
+        if (v == null) {
+            return false;
+        }
+        String s = v.trim();
+        if (s.length() < 2 || s.length() > 64) {
+            return false;
+        }
+        String lower = s.toLowerCase();
+        if (lower.equals("null") || lower.equals("undefined") || lower.equals("true")
+                || lower.equals("false") || s.startsWith("{") || s.startsWith("[")
+                || s.startsWith("http") || s.contains("<") || s.contains("。")) {
+            return false;
+        }
+        return true;
+    }
+
+    private static String trim(String v) {
+        String s = v == null ? "" : v.trim();
+        return s.length() > 64 ? s.substring(0, 64) : s;
+    }
+
     /** 取嵌套 JSON 里的字段，例如 {"user":{"id":1}} 取 user.id。 */
     public String deep(String jsonKey, String path) {
         try {

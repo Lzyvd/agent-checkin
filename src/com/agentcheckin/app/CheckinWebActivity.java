@@ -15,6 +15,7 @@ import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.FrameLayout;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.TextView;
@@ -80,6 +81,15 @@ public class CheckinWebActivity extends Activity {
         LinearLayout top = Ui.row(this);
         top.setPadding(Ui.dp(2), Ui.dp(4), Ui.dp(10), Ui.dp(4));
         top.addView(Widgets.iconButton(this, t, R.drawable.ic_back, t.onSurface, "返回", v -> closePage()));
+
+        int iconRes = Repo.iconFor(s.id);
+        if (iconRes != 0) {
+            ImageView icon = Ui.image(this, iconRes, 30);
+            LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(Ui.dp(30), Ui.dp(30));
+            ilp.leftMargin = Ui.dp(2);
+            ilp.rightMargin = Ui.dp(10);
+            top.addView(icon, ilp);
+        }
 
         LinearLayout col = Ui.column(this);
         TextView name = Ui.text(this, s.name, 15.5f, t.onSurface, true);
@@ -174,7 +184,8 @@ public class CheckinWebActivity extends Activity {
             if (kv != null) {
                 c.kv = kv;
             }
-            c.account = guessAccount(c);
+            String dn = c.displayName();
+            c.account = dn.length() > 0 ? dn : guessAccount(c);
             if (cookie.length() == 0 && c.kv.length() == 0) {
                 busy = false;
                 saveBtn.setEnabled(true);
@@ -200,6 +211,10 @@ public class CheckinWebActivity extends Activity {
         }
         new Thread(() -> {
             final Api.Out out = Api.run(s, c, true);
+            Profile p = Api.profile(s, c);
+            if (!p.empty()) {
+                Store.saveProfile(this, s.id, p);
+            }
             h.post(() -> {
                 s.lastStatus = out.status;
                 s.lastTime = System.currentTimeMillis();

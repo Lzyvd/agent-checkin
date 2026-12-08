@@ -60,6 +60,50 @@ public final class Repo {
                     + "var m=t.match(/(积分|额度|Credits?)[^0-9]{0,6}([0-9][0-9,.]*)/i);"
                     + "return m?m[2]:'';}catch(e){return '';}})();";
 
+    /** 从页面里读昵称与积分，仅用于「只能打开页面」的平台。 */
+    public static final String PROFILE_JS =
+            "(function(){try{var name='',credit='';"
+                    + "var keys=['nickname','nickName','displayName','userName','username','email','phone'];"
+                    + "try{for(var i=0;i<localStorage.length;i++){"
+                    + "var v=localStorage.getItem(localStorage.key(i));"
+                    + "if(!v||v.length<8||v.charAt(0)!=='{')continue;"
+                    + "try{var o=JSON.parse(v);var stack=[o],guard=0;"
+                    + "while(stack.length&&guard++<80){var cur=stack.pop();"
+                    + "if(!cur||typeof cur!=='object')continue;"
+                    + "for(var k in cur){var w=cur[k];"
+                    + "if(keys.indexOf(k)>=0&&typeof w==='string'&&w.length>1&&w.length<48){name=w;break;}"
+                    + "if(w&&typeof w==='object')stack.push(w);}"
+                    + "if(name)break;}}catch(e){}"
+                    + "if(name)break;}}catch(e){}"
+                    + "var t=(document.body?document.body.innerText:'').replace(/[\\s\\u00a0]+/g,' ');"
+                    + "var m=t.match(/(?:剩余|可用|积分|额度|Credits?)[^0-9]{0,8}([0-9][0-9,.]*)/i);"
+                    + "if(m)credit=m[1];"
+                    + "return JSON.stringify({name:name,credit:credit});"
+                    + "}catch(e){return '{}';}})();";
+
+    /** 平台图标；未收录的返回 0，调用方回退到字母头像。 */
+    public static int iconFor(String id) {
+        if ("workbuddy".equals(id)) {
+            return R.drawable.ic_workbuddy;
+        }
+        if ("trae".equals(id)) {
+            return R.drawable.ic_trae;
+        }
+        if ("qoder".equals(id)) {
+            return R.drawable.ic_qoder;
+        }
+        if ("minimax".equals(id)) {
+            return R.drawable.ic_minimax;
+        }
+        if ("qwenwork".equals(id)) {
+            return R.drawable.ic_qwen;
+        }
+        if ("doubao".equals(id)) {
+            return R.drawable.ic_doubao;
+        }
+        return 0;
+    }
+
     private Repo() {
     }
 

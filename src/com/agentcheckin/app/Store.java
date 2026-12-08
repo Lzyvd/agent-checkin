@@ -23,6 +23,7 @@ public final class Store {
     private static final String K_SERVICES = "services";
     private static final String K_HISTORY = "history";
     private static final String K_CRED = "cred_";
+    private static final String K_PROF = "prof_";
 
     private Store() {
     }
@@ -126,13 +127,36 @@ public final class Store {
     }
 
     public static void clearCred(Context c, String id) {
-        prefs(c).edit().remove(K_CRED + id).apply();
+        prefs(c).edit().remove(K_CRED + id).remove(K_PROF + id).apply();
     }
 
     public static void clearAllCred(Context c) {
         SharedPreferences.Editor e = prefs(c).edit();
         for (String k : prefs(c).getAll().keySet()) {
-            if (k.startsWith(K_CRED)) {
+            if (k.startsWith(K_CRED) || k.startsWith(K_PROF)) {
+                e.remove(k);
+            }
+        }
+        e.apply();
+    }
+
+    // ---------- 账户信息（昵称 + 余额） ----------
+
+    public static Profile profile(Context c, String id) {
+        return Profile.fromJson(prefs(c).getString(K_PROF + id, ""));
+    }
+
+    public static void saveProfile(Context c, String id, Profile p) {
+        if (p == null) {
+            return;
+        }
+        prefs(c).edit().putString(K_PROF + id, p.toJson()).apply();
+    }
+
+    public static void clearAllProfile(Context c) {
+        SharedPreferences.Editor e = prefs(c).edit();
+        for (String k : prefs(c).getAll().keySet()) {
+            if (k.startsWith(K_PROF)) {
                 e.remove(k);
             }
         }

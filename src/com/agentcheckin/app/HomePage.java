@@ -169,16 +169,50 @@ public class HomePage {
         LinearLayout row = Ui.row(act);
         Ui.pad(row, 16, 15, 12, 15);
 
-        row.addView(Widgets.monoAvatar(act, t, s.mono, s.color, 44));
+        int iconRes = Repo.iconFor(s.id);
+        if (iconRes != 0) {
+            row.addView(Ui.image(act, iconRes, 44));
+        } else {
+            row.addView(Widgets.monoAvatar(act, t, s.mono, s.color, 44));
+        }
+
+        Profile p = Store.profile(act, s.id);
 
         LinearLayout col = Ui.column(act);
+
         TextView name = Ui.text(act, s.name, 15.5f, t.onSurface, true);
+        name.setSingleLine(true);
+        name.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        col.addView(name);
+
+        // 第二行：账号（左） + 余额（右）。两者都没有就不占位。
+        if (p.hasName() || p.hasCredit()) {
+            LinearLayout info = Ui.row(act);
+            if (p.hasName()) {
+                TextView acc = Ui.text(act, p.name, 12, t.onSurfaceVariant, false);
+                acc.setSingleLine(true);
+                acc.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                info.addView(acc, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            } else {
+                info.addView(Ui.text(act, "", 12, t.onSurfaceVariant, false),
+                        new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            }
+            if (p.hasCredit()) {
+                TextView credit = Ui.text(act, p.creditText(), 12, t.primary, true);
+                credit.setSingleLine(true);
+                credit.setPadding(Ui.dp(10), 0, 0, 0);
+                info.addView(credit);
+            }
+            LinearLayout.LayoutParams ilp = Ui.match();
+            ilp.topMargin = Ui.dp(3);
+            col.addView(info, ilp);
+        }
+
         TextView sub = Ui.text(act, subtitle(s), 11.5f, t.onSurfaceVariant, false);
         sub.setSingleLine(true);
         sub.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        col.addView(name);
         LinearLayout.LayoutParams slp = Ui.match();
-        slp.topMargin = Ui.dp(3);
+        slp.topMargin = Ui.dp(p.hasName() || p.hasCredit() ? 2 : 4);
         col.addView(sub, slp);
         LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
         clp.leftMargin = Ui.dp(14);
@@ -225,7 +259,7 @@ public class HomePage {
             return m + " · " + Store.prettyTime(s.lastTime);
         }
         if (!Store.hasCred(act, s.id)) {
-            return "未登录 · 先点「登录」保存一次登录状态";
+            return "未登录 · 先点「登录」保存一次";
         }
         if (s.lastStatus == Service.ST_LOGIN) {
             return "登录已过期 · 点「登录」重新保存";

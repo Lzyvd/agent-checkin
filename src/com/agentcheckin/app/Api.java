@@ -424,6 +424,293 @@ public final class Api {
         return fail(base2 == null ? "领取失败" : base2.optString("status_msg", "领取失败"));
     }
 
+    // ---------------- 账户信息（昵称 + 余额） ----------------
+
+    /** 尽力读取：余额接口失败也保留昵称，不影响签到。 */
+    public static Profile profile(Service s, Cred c) {
+        Profile p = new Profile();
+        p.ts = System.currentTimeMillis();
+        if (s == null || c == null || !c.valid()) {
+            return p;
+        }
+        p.name = c.displayName();
+        try {
+            if ("trae".equals(s.id)) {
+                traeBalance(s, c, p);
+            } else if ("workbuddy".equals(s.id)) {
+                workbuddyBalance(s, c, p);
+            } else if ("qoder".equals(s.id)) {
+                qoderProfile(s, c, p);
+            }
+        } catch (Exception ignored) {
+        }
+        return p;
+    }
+
+    private static void traeBalance(Service s, Cred c, Profile p) {
+        String token = c.find("Cloud-IDE-Token", "cloud-ide-token", "accessToken", "token");
+        if (token.length() == 0) {
+            token = c.anyToken();
+        }
+        Map<String, String> h = Http.head();
+        if (token.length() > 0) {
+            h.put("Authorization", "Cloud-IDE-JWT " + token);
+        }
+        h.put("X-User-Region", "CN");
+        h.put("Origin", "https://www.trae.cn");
+        h.put("Referer", "https://www.trae.cn/");
+        Http.R r = Http.req(s.apiHost
+                + "/trae/api/v2/pay/ide_user_ent_usage?require_usage=1&req_source=1",
+                "GET", c.cookie, h, null);
+        JSONObject j = r.json();
+        if (r.code != 200 || j == null) {
+            return;
+        }
+        readProfileJson(j, p, false);
+        JSONArray packs = j.optJSONArray("user_entitlement_pack_list");
+        if (packs == null) {
+            return;
+        }
+        double remain = 0;
+        boolean any = false;
+        boolean unlimited = false;
+        for (int i = 0; i < packs.length(); i++) {
+            JSONObject a = packs.optJSONObject(i);
+            if (a == null) {
+                continue;
+            }
+            JSONObject bi = a.optJSONObject("entitlement_base_info");
+            JSONObject quota = bi == null ? null : bi.optJSONObject("quota");
+            if (quota == null || !quota.has("credits_limit")) {
+                continue;
+            }
+            double limit = quota.optDouble("credits_limit", 0);
+            JSONObject usage = a.optJSONObject("usage");
+            double used = usage == null ? 0 : usage.optDouble("credits_amount", 0);
+            if (limit < 0) {
+                unlimited = true;
+                continue;
+            }
+            if (limit <= 0) {
+                continue;
+            }
+            remain += Math.max(limit - used, 0);
+            any = true;
+        }
+        if (unlimited) {
+            p.credit = "无限";
+            p.unit = "积分";
+        } else if (any) {
+            p.credit = fmtNum(remain);
+            p.unit = "积分";
+        }
+    }
+
+    private static void workbuddyBalance(Service s, Cred c, Profile p) {
+        String token = c.find("accessToken", "access_token", "token");
+        if (token.length() == 0) {
+            token = c.anyToken();
+        }
+        if (token.startsWith("Bearer ")) {
+            token = token.substring(7);
+        }
+        String uid = c.find("userId", "user_id", "uid");
+        if (uid.length() == 0) {
+            uid = c.deep("user", "id");
+        }
+        String domain = c.find("domain");
+        String[][] hosts = {
+                {"https://www.workbuddy.cn", ""},
+                {"https://copilot.tencent.com", "/v2"},
+                {"https://copilot.tencent.com", ""}
+        };
+        for (String[] hh : hosts) {
+            Map<String, String> h = heads(token, uid, domain, hh[0]);
+            Http.R r = Http.req(hh[0] + hh[1] + "/billing/meter/get-user-resource-summary",
+                    "POST", c.cookie, h, "");
+            JSONObject j = r.json();
+            if (r.code != 200 || j == null) {
+                if (r.code == 401 || r.code == 403 || r.code == 404) {
+                    continue;
+                }
+                return;
+            }
+            readProfileJson(j, p, false);
+            JSONObject d = j.optJSONObject("data");
+            JSONObject root = d == null ? j : d;
+            JSONArray pkgs = root.optJSONArray("Packages");
+            if (pkgs == null) {
+                pkgs = root.optJSONArray("packages");
+            }
+            if (pkgs == null) {
+                return;
+            }
+            double remain = 0;
+            boolean any = false;
+            for (int i = 0; i < pkgs.length(); i++) {
+                JSONObject pk = pkgs.optJSONObject(i);
+                if (pk == null) {
+                    continue;
+                }
+                String v = pk.optString("CycleRemainCapacity",
+                        pk.optString("cycleRemainCapacity", ""));
+                if (v.length() == 0) {
+                    continue;
+                }
+                try {
+                    remain += Double.parseDouble(v);
+                    any = true;
+                } catch (Exception ignored) {
+                }
+            }
+            if (any) {
+                p.credit = fmtNum(remain);
+                p.unit = "积分";
+            }
+            return;
+        }
+    }
+
+    private static void qoderProfile(Service s, Cred c, Profile p) {
+        String token = c.find("token", "access_token", "Authorization");
+        if (token.length() == 0) {
+            token = c.anyToken();
+        }
+        if (token.startsWith("Bearer ")) {
+            token = token.substring(7);
+        }
+        String[] paths = {"/sash/api/v1/me", "/sash/api/v1/user/info",
+                "/sash/api/v1/me/credits", "/sash/api/v1/me/balance"};
+        for (String path : paths) {
+            Map<String, String> h = Http.head();
+            h.put("Cosy-ClientType", "10");
+            h.put("Cosy-Version", "0.3.4");
+            h.put("Origin", "https://qoder.com");
+            h.put("Referer", "https://qoder.com/");
+            if (token.length() > 0) {
+                h.put("Authorization", "Bearer " + token);
+            }
+            Http.R r = Http.req("https://qoder.com" + path, "GET", c.cookie, h, null);
+            JSONObject j = r.json();
+            if (r.code != 200 || j == null) {
+                if (r.code == 401 || r.code == 403 || r.code == 404) {
+                    continue;
+                }
+                continue;
+            }
+            readProfileJson(j, p, true);
+            if (p.hasCredit()) {
+                p.unit = "Credits";
+                return;
+            }
+        }
+        if (p.hasCredit()) {
+            p.unit = "Credits";
+        }
+    }
+
+    /** 从任意结构的 JSON 里挑出昵称与余额，字段名做宽松匹配。 */
+    private static void readProfileJson(JSONObject j, Profile p, boolean credit) {
+        if (!p.hasName()) {
+            String n = deep(j, "nickname", "nickName", "displayName", "display_name",
+                    "username", "userName", "preferred_username", "email");
+            if (n.length() > 0 && n.length() < 64) {
+                p.name = n;
+            }
+        }
+        if (credit && !p.hasCredit()) {
+            String v = deep(j, "credits", "credit", "balance", "remaining", "availableCredits",
+                    "available_credits", "totalCredits", "total_credits", "points");
+            if (v.length() > 0) {
+                p.credit = fmtNum(v);
+                p.unit = "Credits";
+            }
+        }
+    }
+
+    /** 递归找第一个同名（忽略大小写）的标量字段。 */
+    private static String deep(JSONObject o, String... keys) {
+        for (String k : keys) {
+            String v = deepOne(o, k, 0);
+            if (v.length() > 0) {
+                return v;
+            }
+        }
+        return "";
+    }
+
+    private static String deepOne(Object node, String key, int depth) {
+        if (depth > 4 || node == null) {
+            return "";
+        }
+        if (node instanceof JSONObject) {
+            JSONObject o = (JSONObject) node;
+            java.util.Iterator<String> it = o.keys();
+            while (it.hasNext()) {
+                String k = it.next();
+                if (k.equalsIgnoreCase(key)) {
+                    Object v = o.opt(k);
+                    if (v instanceof String || v instanceof Number) {
+                        String s = String.valueOf(v);
+                        if (s.length() > 0 && !"null".equalsIgnoreCase(s)) {
+                            return s;
+                        }
+                    }
+                }
+            }
+            it = o.keys();
+            while (it.hasNext()) {
+                Object v = o.opt(it.next());
+                if (v instanceof JSONObject) {
+                    String r = deepOne(v, key, depth + 1);
+                    if (r.length() > 0) {
+                        return r;
+                    }
+                }
+            }
+        } else if (node instanceof JSONArray) {
+            JSONArray arr = (JSONArray) node;
+            for (int i = 0; i < arr.length() && i < 20; i++) {
+                String r = deepOne(arr.opt(i), key, depth + 1);
+                if (r.length() > 0) {
+                    return r;
+                }
+            }
+        }
+        return "";
+    }
+
+    static String fmtNum(double d) {
+        if (Math.abs(d - Math.rint(d)) < 0.001 && Math.abs(d) < 1e12) {
+            return withComma((long) Math.rint(d));
+        }
+        String s = String.format(java.util.Locale.US, "%.1f", d);
+        if (s.endsWith(".0")) {
+            s = s.substring(0, s.length() - 2);
+        }
+        return s;
+    }
+
+    private static String fmtNum(String raw) {
+        try {
+            return fmtNum(Double.parseDouble(raw));
+        } catch (Exception e) {
+            return raw;
+        }
+    }
+
+    private static String withComma(long v) {
+        String s = String.valueOf(Math.abs(v));
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < s.length(); i++) {
+            if (i > 0 && (s.length() - i) % 3 == 0) {
+                sb.append(',');
+            }
+            sb.append(s.charAt(i));
+        }
+        return (v < 0 ? "-" : "") + sb;
+    }
+
     /** 复刻 MiniMax 客户端的 MD5 签名协议。 */
     private static Http.R signed(String host, String path, String token, String uid,
                                  String cookie, String method, String body) {

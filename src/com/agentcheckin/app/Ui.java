@@ -101,6 +101,15 @@ public final class Ui {
         return iv;
     }
 
+    /** 原色图片（品牌图标不能染色）。 */
+    public static ImageView image(Context c, int res, int sizeDp) {
+        ImageView iv = new ImageView(c);
+        iv.setImageResource(res);
+        iv.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        iv.setLayoutParams(new LinearLayout.LayoutParams(dp(sizeDp), dp(sizeDp)));
+        return iv;
+    }
+
     public static LinearLayout row(Context c) {
         LinearLayout l = new LinearLayout(c);
         l.setOrientation(LinearLayout.HORIZONTAL);

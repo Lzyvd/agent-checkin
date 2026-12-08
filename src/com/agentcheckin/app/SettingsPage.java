@@ -1,7 +1,9 @@
 package com.agentcheckin.app;
 
 import android.app.Activity;
+import android.content.Intent;
 import android.content.SharedPreferences;
+import android.net.Uri;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
@@ -102,6 +104,8 @@ public class SettingsPage {
 
         // 关于
         LinearLayout about = Ui.column(act);
+        about.addView(gitRow());
+        about.addView(Widgets.divider(act, t));
         about.addView(Widgets.listItem(act, t, R.drawable.ic_info, "关于 Agent 签到",
                 "v" + MainActivity.VERSION + " · 纯本地 · 无第三方库", chevron(), v -> showAbout()));
         about.addView(Widgets.divider(act, t));
@@ -216,10 +220,82 @@ public class SettingsPage {
     private void showAbout() {
         Sheets.alert(act, t, "Agent 签到",
                 "版本 " + MainActivity.VERSION + "\n\n"
-                        + "把各家 Agent 平台的每日签到收进一个入口：用系统 WebView 复用你已登录的会话，"
-                        + "在页面内模拟点击签到按钮。\n\n"
+                        + "把各家 Agent 平台的每日签到收进一个入口：登录一次并保存登录状态，"
+                        + "之后点「签到」直接调用各平台官方接口。\n\n"
                         + "体积不到 1 MB，无广告、无账号体系、无网络请求中转。",
                 "好", null, null, null);
+    }
+
+    /** 仓库地址 + 检查更新按钮。 */
+    private View gitRow() {
+        LinearLayout row = Ui.row(act);
+        Ui.pad(row, 16, 12, 12, 12);
+        row.setMinimumHeight(Ui.dp(68));
+        row.setBackground(Ui.ripple(Ui.round(0x00000000, 0), Ui.alpha(t.onSurface, 0.10f)));
+
+        row.addView(Ui.icon(act, R.drawable.ic_github, t.onSurfaceVariant, 22),
+                new LinearLayout.LayoutParams(Ui.dp(22), Ui.dp(22)));
+
+        LinearLayout col = Ui.column(act);
+        col.setPadding(Ui.dp(16), 0, 0, 0);
+        col.addView(Ui.text(act, "GitHub 仓库", 15.5f, t.onSurface, false));
+        TextView url = Ui.text(act, "github.com/" + Update.REPO, 12, t.onSurfaceVariant, false);
+        url.setSingleLine(true);
+        url.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        url.setPadding(0, Ui.dp(3), 0, 0);
+        col.addView(url);
+        row.addView(col, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView btn = Widgets.button(act, t, "检查更新", Widgets.TONAL, true, v -> checkUpdate());
+        btn.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 13);
+        Ui.pad(btn, 14, 0, 14, 0);
+        btn.setMinWidth(Ui.dp(76));
+        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, Ui.dp(36));
+        blp.leftMargin = Ui.dp(8);
+        row.addView(btn, blp);
+
+        row.setOnClickListener(v -> openUrl(Update.REPO_URL));
+        return row;
+    }
+
+    private void checkUpdate() {
+        if (cb != null) {
+            cb.toast("正在检查更新…");
+        }
+        Update.check((hasNew, tag, notes, url, err) -> {
+            if (err != null && err.length() > 0) {
+                Sheets.alert(act, t, "检查失败", err + "\n\n可以直接打开仓库查看最新版本。",
+                        "打开 GitHub", () -> openUrl(Update.REPO_URL), "取消", null);
+                return;
+            }
+            if (!hasNew) {
+                Sheets.alert(act, t, "已是最新版本",
+                        "当前 v" + MainActivity.VERSION + "，没有找到更新的发布版本。",
+                        "好", null, null, null);
+                return;
+            }
+            String body = notes == null ? "" : notes.trim();
+            if (body.length() > 320) {
+                body = body.substring(0, 320) + "…";
+            }
+            String msg = body.length() > 0 ? body : "有新版本可用。";
+            Sheets.alert(act, t, "发现新版本 " + tag,
+                    msg + "\n\n当前版本 v" + MainActivity.VERSION,
+                    "前往下载", () -> openUrl(url), "稍后", null);
+        });
+    }
+
+    private void openUrl(String url) {
+        try {
+            Intent it = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
+            it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            act.startActivity(it);
+        } catch (Exception e) {
+            if (cb != null) {
+                cb.toast("没有可用的浏览器");
+            }
+        }
     }
 
     private void showExplain() {

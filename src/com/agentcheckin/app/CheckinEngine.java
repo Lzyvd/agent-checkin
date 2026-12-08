@@ -153,7 +153,12 @@ public class CheckinEngine {
             visit(s);
         } else {
             pool.execute(() -> {
-                final Api.Out out = Api.run(s, Store.cred(act, s.id), true);
+                final Cred c = Store.cred(act, s.id);
+                final Api.Out out = Api.run(s, c, true);
+                Profile p = Api.profile(s, c);
+                if (!p.empty()) {
+                    Store.saveProfile(act, s.id, p);
+                }
                 h.post(() -> {
                     if (!cancelled && current == s) {
                         deliver(out.status, out.msg);
@@ -193,6 +198,27 @@ public class CheckinEngine {
             return;
         }
         final Service s = current;
+        web.evaluateJavascript(Repo.PROFILE_JS, pv -> {
+            JSONObject po = parse(pv);
+            if (po != null) {
+                Profile p = Store.profile(act, s.id);
+                String nm = po.optString("name", "");
+                String cr = po.optString("credit", "");
+                if (nm.length() > 0) {
+                    p.name = nm;
+                }
+                if (cr.length() > 0) {
+                    p.credit = cr;
+                    p.unit = "积分";
+                }
+                p.ts = System.currentTimeMillis();
+                Store.saveProfile(act, s.id, p);
+            }
+            verifyPage(s);
+        });
+    }
+
+    private void verifyPage(final Service s) {
         web.evaluateJavascript(Repo.VERIFY_JS, value -> {
             JSONObject o = parse(value);
             String st = o == null ? "ERR" : o.optString("s", "ERR");

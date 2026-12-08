@@ -20,7 +20,7 @@ import java.util.List;
 /** 单 Activity + 三个页面，底部 MD3 导航栏。 */
 public class MainActivity extends Activity implements HomePage.Callback, SettingsPage.Callback {
 
-    public static final String VERSION = "1.1.0";
+    public static final String VERSION = "1.2.0";
     private static final int REQ_WEB = 1001;
 
     private Theme t;
@@ -33,6 +33,7 @@ public class MainActivity extends Activity implements HomePage.Callback, Setting
     private CheckinEngine engine;
     private int tab = -1;
     private boolean batchRunning;
+    private boolean profiling;
 
     private final Handler h = new Handler(Looper.getMainLooper());
     private final LinearLayout[] pills = new LinearLayout[3];
@@ -203,6 +204,9 @@ public class MainActivity extends Activity implements HomePage.Callback, Setting
         v.setAlpha(0f);
         v.animate().alpha(1f).setDuration(160).start();
         updateNav();
+        if (i == 0) {
+            h.postDelayed(this::refreshProfiles, 300);
+        }
     }
 
     private void maybeGuide() {
@@ -245,6 +249,7 @@ public class MainActivity extends Activity implements HomePage.Callback, Setting
             @Override
             public void onDone(int ok, int total) {
                 snack(doneText(s, ok));
+                refreshProfiles();
             }
         });
     }
@@ -316,8 +321,49 @@ public class MainActivity extends Activity implements HomePage.Callback, Setting
                 }
                 String tail = skip > 0 ? "（" + skip + " 个未登录已跳过）" : "";
                 snack("完成：" + ok + "/" + tt + " 个平台已签到" + tail);
+                refreshProfiles();
             }
         });
+    }
+
+    /** 后台补齐昵称与余额；10 分钟内不重复请求。 */
+    private void refreshProfiles() {
+        if (profiling) {
+            return;
+        }
+        final long now = System.currentTimeMillis();
+        final List<Service> todo = new ArrayList<>();
+        for (Service s : Store.services(this)) {
+            if (!Store.hasCred(this, s.id)) {
+                continue;
+            }
+            Profile p = Store.profile(this, s.id);
+            if (p.ts > 0 && p.hasName() && now - p.ts < 10 * 60 * 1000L) {
+                continue;
+            }
+            todo.add(s);
+        }
+        if (todo.isEmpty()) {
+            return;
+        }
+        profiling = true;
+        new Thread(() -> {
+            boolean changed = false;
+            for (Service s : todo) {
+                Profile p = Api.profile(s, Store.cred(this, s.id));
+                if (!p.empty()) {
+                    Store.saveProfile(this, s.id, p);
+                    changed = true;
+                }
+            }
+            final boolean c = changed;
+            h.post(() -> {
+                profiling = false;
+                if (c && home != null) {
+                    home.reload();
+                }
+            });
+        }).start();
     }
 
     // ---------- 设置回调 ----------

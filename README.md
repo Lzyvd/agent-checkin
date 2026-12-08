@@ -2,9 +2,9 @@
 
 把各家 Agent 平台的「每日签到」收进一个 App：**用系统 WebView 登录一次并保存登录态，之后点「签到」直接调用平台官方接口领额度**——不用你去找签到页，也不用你抓包。
 
-`Android 8.0+` · `74 KB` · `Material Design 3` · `MIT`
+`Android 8.0+` · `87 KB` · `Material Design 3` · `MIT`
 
-- **包名**：`com.agentcheckin.app` ｜ **版本**：1.1.0 (2)
+- **包名**：`com.agentcheckin.app` ｜ **版本**：1.2.0 (3)
 - **支持系统**：Android 8.0 及以上（minSdk 26，targetSdk 34）
 - **依赖**：零第三方库，不接任何服务端
 
@@ -12,12 +12,12 @@
 
 ## 一、安装
 
-1. 下载 `Agent-Checkin-1.1.0.apk` 并传到手机。
+1. 下载 `Agent-Checkin-1.2.0.apk` 并传到手机。
 2. 在文件管理器里点开安装，按提示允许「安装未知应用」。
 3. 或使用 adb：
 
 ```bash
-adb install -r Agent-Checkin-1.1.0.apk
+adb install -r Agent-Checkin-1.2.0.apk
 ```
 
 > 安装包使用本地自签名证书（`CN=Agent Checkin`），非应用商店上架包，安装时出现「未知来源」提示属正常。
@@ -76,15 +76,29 @@ adb install -r Agent-Checkin-1.1.0.apk
 
 ---
 
-## 四、界面
+## 四、账户与余额
+
+登录并保存后，卡片会显示这个账号是谁、还剩多少额度：
+
+| 平台 | 昵称来源 | 余额接口 |
+|---|---|---|
+| **WorkBuddy** | 页面存储 / JWT | `POST /billing/meter/get-user-resource-summary`（Σ `Packages[].CycleRemainCapacity`） |
+| **Trae** | JWT `email` / `account.username` | `GET /trae/api/v2/pay/ide_user_ent_usage`（Σ 各资源包 `credits_limit - credits_amount`） |
+| **Qoder** | 页面存储 / JWT | `GET /sash/api/v1/me`（依次尝试 `me` / `user/info` / `me/credits` / `me/balance`） |
+| **MiniMax** | 页面存储 / JWT | 签到面板不返回总余额，只显示昵称 |
+| **千问办公 / 豆包** | 页面存储 / 页面昵称 | 从页面文本里读取「积分 / 额度」数字 |
+
+昵称的解析顺序是：页面存储里的 `nickname` / `displayName` / `username` / `email` → 嵌套 JSON → JWT 载荷 → 保存时记下的账号。余额读取失败不影响签到，只是不显示数字。
+
+## 五、界面
 
 三屏 + 底部导航，全部按 Material Design 3 实现（无 AndroidX、无 Compose，纯 Canvas / Drawable 绘制）：
 
 | 页面 | 内容 |
 |---|---|
-| **首页** | Medium top app bar（日期 + 28sp 标题）、今日进度卡（primaryContainer 28dp 圆角 + 线性进度条）、六个平台卡片（未登录显示「登录」、已登录显示「签到」）、右下 Extended FAB「一键签到」 |
+| **首页** | Medium top app bar（日期 + 28sp 标题）、今日进度卡（primaryContainer 28dp 圆角 + 线性进度条）、六个平台卡片（品牌图标 + 昵称 + 积分余额，未登录显示「登录」、已登录显示「签到」）、右下 Extended FAB「一键签到」 |
 | **记录** | 按天分组的时间线，状态色点区分成功 / 需登录 / 失败，并记录「到账 100 积分」这类明细 |
-| **设置** | 4 套配色、深浅色、签到间隔、打开时提示、清除登录状态、清空记录、关于 |
+| **设置** | 4 套配色、深浅色、签到间隔、打开时提示、清除登录状态、清空记录、GitHub 仓库入口 + 检查更新、关于 |
 
 MD3 规范落地：
 
@@ -96,7 +110,7 @@ MD3 规范落地：
 
 ---
 
-## 五、隐私
+## 六、隐私
 
 1. **没有服务端**：签到请求由手机直接发往各平台官方域名，没有中转、没有统计上报。
 2. **凭据只在本机**：Cookie 从系统 WebView 读取，令牌从页面存储读取，一起写进应用私有目录的 `SharedPreferences`，不落外部存储、不打印日志。
@@ -105,7 +119,7 @@ MD3 规范落地：
 
 ---
 
-## 六、从源码构建
+## 七、从源码构建
 
 不需要 Gradle，直接用 Android SDK 的 aapt2 / d8 / apksigner：
 
@@ -114,7 +128,7 @@ git clone https://github.com/Lzyvd/agent-checkin.git
 cd agent-checkin
 export ANDROID_HOME=/path/to/android-sdk   # 需 build-tools;34.0.0、platforms;android-34
 ./build.sh
-# 产物：build/Agent-Checkin-1.1.0.apk
+# 产物：build/Agent-Checkin-1.2.0.apk
 ```
 
 首次构建会自动生成 `release.jks`（口令 `agentcheckin`），该文件已被 `.gitignore` 忽略，不会入库。
@@ -126,17 +140,19 @@ src/com/agentcheckin/app/
   MainActivity.java        单 Activity + 三个页面 + 底部导航
   CheckinWebActivity.java  登录页：WebView 登录 + 保存登录态
   CheckinEngine.java       签到执行器（接口直连 / 隐藏 WebView 兜底）
-  Api.java                 六个平台的签到协议（含 MiniMax MD5 签名）
+  Api.java                 六个平台的签到 / 余额协议（含 MiniMax MD5 签名）
   Cred.java / Http.java    登录态快照、直连 HTTP
+  Profile.java             昵称 + 余额快照
+  Update.java              GitHub Releases 检查更新
   HomePage / HistoryPage / SettingsPage
   Widgets.java / M3Switch.java / Sheets.java / Ui.java / Theme.java
   Service.java / Store.java / Repo.java
-res/                       22 个矢量图标 + MD3 主题
+res/                       28 个矢量图标（含 6 个品牌图标）+ MD3 主题
 ```
 
 ---
 
-## 七、已知限制
+## 八、已知限制
 
 - **令牌存 IndexedDB 的平台**：少数网站把登录令牌放在 IndexedDB 而不是 localStorage，这种情况只能靠 Cookie 鉴权；若平台拒绝，App 会提示「没读到登录令牌，请重新登录」。
 - **接口会变**：平台改版后接口路径或字段可能调整，届时需要更新 `Api.java`，属于正常维护成本。
