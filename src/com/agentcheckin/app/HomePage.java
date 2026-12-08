@@ -150,7 +150,7 @@ public class HomePage {
         card.addView(numRow, nlp);
 
         ProgressLine pl = new ProgressLine(act, Ui.alpha(t.onPrimaryContainer, 0.18f), t.onPrimaryContainer);
-        pl.setRatio(logged == 0 ? 0f : (float) done / logged);
+        pl.animateTo(logged == 0 ? 0f : (float) done / logged);
         LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(7));
         plp.topMargin = Ui.dp(14);
         card.addView(pl, plp);
@@ -189,6 +189,11 @@ public class HomePage {
 
     private View buildCard(Service s) {
         LinearLayout card = Widgets.card(act, t, 20);
+        // 卡片本身可点（进登录页），补一层水波纹反馈
+        android.graphics.drawable.GradientDrawable bg = t.dark
+                ? Ui.roundStroke(t.sHigh, 20, Ui.alpha(t.outlineVariant, 0.5f), 1)
+                : Ui.round(t.sLowest, 20);
+        card.setBackground(Ui.ripple(bg, Ui.alpha(t.onSurface, 0.10f)));
         LinearLayout row = Ui.row(act);
         Ui.pad(row, 16, 15, 12, 15);
 
@@ -328,6 +333,20 @@ public class HomePage {
         void setRatio(float v) {
             ratio = Math.max(0f, Math.min(1f, v));
             invalidate();
+        }
+
+        /** 从当前进度过渡到新进度，切换页面或签到后不会突然跳一下。 */
+        void animateTo(float target) {
+            final float to = Math.max(0f, Math.min(1f, target));
+            if (!Anim.on(getContext())) {
+                setRatio(to);
+                return;
+            }
+            android.animation.ValueAnimator a = android.animation.ValueAnimator.ofFloat(ratio, to);
+            a.setDuration(620);
+            a.setInterpolator(new android.view.animation.DecelerateInterpolator(1.5f));
+            a.addUpdateListener(x -> setRatio((float) x.getAnimatedValue()));
+            a.start();
         }
 
         @Override

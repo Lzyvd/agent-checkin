@@ -76,6 +76,20 @@ public class SettingsPage {
         look.addView(Widgets.listItem(act, t, R.drawable.ic_info,
                 Lang.s("语言"), langName(sp().getInt(Store.K_LANG, Lang.SYSTEM)), chevron(),
                 v -> pickLang()));
+        look.addView(Widgets.divider(act, t));
+        M3Switch asw = new M3Switch(act);
+        asw.setColors(t.primary, t.sHighest, t.outline, t.onPrimary, t.outline);
+        asw.setChecked(Anim.enabled(act), false);
+        asw.setOnClickListener(v -> {
+            M3Switch s = (M3Switch) v;
+            s.setChecked(!s.isChecked());
+            Anim.setEnabled(act, s.isChecked());
+            if (cb != null) {
+                cb.toast(s.isChecked() ? Lang.s("已开启动画") : Lang.s("已关闭动画"));
+            }
+        });
+        look.addView(Widgets.listItem(act, t, R.drawable.ic_motion, Lang.s("界面动画"),
+                Lang.s("板块切换、翻月与弹层"), asw, null));
         body.addView(group(Lang.s("外观"), look));
 
         // 签到

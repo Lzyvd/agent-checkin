@@ -94,7 +94,13 @@ public class CalendarPage {
         return view;
     }
 
-    private void shift(int delta) {
+    private boolean switching;
+
+    private void shift(final int delta) {
+        if (switching) {
+            return;
+        }
+        switching = true;
         month += delta;
         if (month > 12) {
             month = 1;
@@ -103,7 +109,17 @@ public class CalendarPage {
             month = 12;
             year--;
         }
-        rebuild();
+        // 半月历整块朝翻页方向退场，重建后再从另一侧滑入
+        if (!Anim.on(act)) {
+            rebuild();
+            switching = false;
+            return;
+        }
+        Anim.monthSwitch(body, delta, () -> {
+            rebuild();
+            Anim.monthLabel(monthLabel, delta);
+            body.postDelayed(() -> switching = false, 240);
+        });
     }
 
     /** 把本月历史读一遍：每天每平台最后一次结果 + 当天积分合计。 */

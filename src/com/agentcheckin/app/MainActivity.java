@@ -21,7 +21,7 @@ import java.util.List;
 /** 单 Activity + 四个页面（首页 / 日历 / 记录 / 设置），底部 MD3 导航栏。 */
 public class MainActivity extends Activity implements HomePage.Callback, SettingsPage.Callback {
 
-    public static final String VERSION = "1.4.0";
+    public static final String VERSION = "1.5.0";
     private static final int REQ_WEB = 1001;
     private static final int TABS = 4;
 
@@ -33,7 +33,9 @@ public class MainActivity extends Activity implements HomePage.Callback, Setting
     private View snack;
     private HomePage home;
     private CheckinEngine engine;
+    private View currentView;
     private int tab = -1;
+    private int lastNav = -1;
     private boolean batchRunning;
     private boolean profiling;
 
@@ -179,41 +181,52 @@ public class MainActivity extends Activity implements HomePage.Callback, Setting
             icons[i].setColorFilter(on ? t.onSecondaryContainer : t.onSurfaceVariant);
             labels[i].setTextColor(on ? t.onSurface : t.onSurfaceVariant);
         }
+        if (tab >= 0 && tab != lastNav && pills[tab] != null) {
+            Anim.pop(pills[tab]);
+            animLabel(labels[tab]);
+        }
+        lastNav = tab;
+    }
+
+    private void animLabel(TextView v) {
+        if (v == null || !Anim.on(this)) {
+            return;
+        }
+        v.setAlpha(0.3f);
+        v.animate().alpha(1f).setDuration(220).start();
     }
 
     private void selectTab(int i) {
+        if (i < 0 || i >= TABS || (i == tab && currentView != null)) {
+            return;
+        }
+        final View old = currentView;
+        final boolean first = old == null;
         tab = i;
-        content.removeAllViews();
         View v;
         if (i == 0) {
             home = new HomePage(this, t, this);
             v = home.view();
-            if (fab != null) {
-                fab.setVisibility(View.VISIBLE);
-            }
         } else if (i == 1) {
             home = null;
             v = new CalendarPage(this, t).view();
-            if (fab != null) {
-                fab.setVisibility(View.GONE);
-            }
         } else if (i == 2) {
             home = null;
             v = new HistoryPage(this, t, null).view();
-            if (fab != null) {
-                fab.setVisibility(View.GONE);
-            }
         } else {
             home = null;
             v = new SettingsPage(this, t, this).view();
-            if (fab != null) {
-                fab.setVisibility(View.GONE);
-            }
+        }
+        // 首帧（含重建）直接定好悬浮按钮的位置，切换时才播动画
+        if (first) {
+            fab.setVisibility(i == 0 ? View.VISIBLE : View.GONE);
+        } else {
+            Anim.fab(fab, i == 0);
         }
         content.addView(v, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT));
-        v.setAlpha(0f);
-        v.animate().alpha(1f).setDuration(160).start();
+        currentView = v;
+        Anim.tabIn(v, old);
         updateNav();
         if (i == 0) {
             h.postDelayed(this::refreshProfiles, 300);

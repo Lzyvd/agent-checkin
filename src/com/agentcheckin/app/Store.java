@@ -18,6 +18,7 @@ public final class Store {
     public static final String K_LANG = "lang";        // 0 跟随系统 / 1 简 / 2 繁 / 3 EN
     public static final String K_DELAY = "delay";      // 秒
     public static final String K_AUTO = "auto";        // 启动后提示签到
+    public static final String K_ANIM = "anim";        // 界面动画
     public static final String K_GUIDED = "guided";    // 是否看过引导
 
     private static final String PREF = "agent_checkin";
