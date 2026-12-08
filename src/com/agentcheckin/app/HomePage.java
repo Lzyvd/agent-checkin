@@ -18,11 +18,11 @@ import java.util.List;
 public class HomePage {
 
     public interface Callback {
-        void openService(Service s, boolean auto);
+        void checkin(Service s);
+
+        void login(Service s);
 
         void batchCheckin();
-
-        void editService(Service s);
     }
 
     private final Activity act;
@@ -142,7 +142,7 @@ public class HomePage {
         plp.topMargin = Ui.dp(14);
         card.addView(pl, plp);
 
-        TextView tip = Ui.text(act, "点「签到」会用已登录的网页自动领取，失败可直接手动签到", 11.5f,
+        TextView tip = Ui.text(act, "已是登录态的平台点「签到」直接调接口，几秒出结果", 11.5f,
                 Ui.alpha(t.onPrimaryContainer, 0.7f), false);
         tip.setPadding(0, Ui.dp(12), 0, 0);
         card.addView(tip);
@@ -154,7 +154,13 @@ public class HomePage {
         row.setPadding(0, Ui.dp(26), 0, Ui.dp(10));
         row.addView(Ui.text(act, "全部平台", 16, t.onSurface, true),
                 new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        row.addView(Ui.text(act, list.size() + " 个", 12, t.onSurfaceVariant, false));
+        int logged = 0;
+        for (Service s : list) {
+            if (Store.hasCred(act, s.id)) {
+                logged++;
+            }
+        }
+        row.addView(Ui.text(act, "已登录 " + logged + "/" + list.size(), 12, t.onSurfaceVariant, false));
         body.addView(row);
     }
 
@@ -192,8 +198,16 @@ public class HomePage {
             blp.leftMargin = Ui.dp(8);
             row.addView(box, blp);
         } else {
-            TextView btn = Widgets.button(act, t, "签到", Widgets.TONAL, true,
-                    v -> cb.openService(s, true));
+            boolean logged = Store.hasCred(act, s.id);
+            TextView btn = Widgets.button(act, t, logged ? "签到" : "登录",
+                    logged ? Widgets.TONAL : Widgets.FILLED, true,
+                    v -> {
+                        if (logged) {
+                            cb.checkin(s);
+                        } else {
+                            cb.login(s);
+                        }
+                    });
             LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT, Ui.dp(40));
             blp.leftMargin = Ui.dp(8);
@@ -201,21 +215,26 @@ public class HomePage {
         }
 
         card.addView(row);
-        card.setOnClickListener(v -> cb.openService(s, false));
+        card.setOnClickListener(v -> cb.login(s));
         return card;
     }
 
     private String subtitle(Service s) {
         if (s.doneToday()) {
-            return "上次签到 · " + Store.prettyTime(s.lastTime);
+            String m = s.lastMsg != null && s.lastMsg.length() > 0 ? s.lastMsg : "今日已签";
+            return m + " · " + Store.prettyTime(s.lastTime);
+        }
+        if (!Store.hasCred(act, s.id)) {
+            return "未登录 · 先点「登录」保存一次登录状态";
         }
         if (s.lastStatus == Service.ST_LOGIN) {
-            return "需要登录 · 点按进入页面";
+            return "登录已过期 · 点「登录」重新保存";
         }
         if (s.lastStatus == Service.ST_FAIL && Store.isToday(s.lastTime)) {
-            return "未检测到入口 · 可手动签到";
+            String m = s.lastMsg != null && s.lastMsg.length() > 0 ? s.lastMsg : "签到失败";
+            return m + " · 可重试";
         }
-        return s.hint != null && s.hint.length() > 0 ? s.hint : "点按进入页面登录并签到";
+        return s.hint != null && s.hint.length() > 0 ? s.hint : "已登录，点「签到」领今日额度";
     }
 
     private LinearLayout.LayoutParams withCard() {
@@ -227,7 +246,7 @@ public class HomePage {
     private View buildFooter() {
         LinearLayout f = Ui.column(act);
         f.setPadding(0, Ui.dp(18), 0, 0);
-        TextView a = Ui.text(act, "所有页面在系统 WebView 内打开，登录状态仅保存在本机。", 11, t.onSurfaceVariant, false);
+        TextView a = Ui.text(act, "签到请求直接发往各平台官方域名，Cookie 只保存在本机。", 11, t.onSurfaceVariant, false);
         a.setGravity(Gravity.CENTER);
         f.addView(a, Ui.match());
         return f;

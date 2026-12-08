@@ -14,10 +14,13 @@ import org.json.JSONTokener;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 /**
- * 隐藏 WebView 里复用已登录的 Cookie，按顺序把签到脚本打进目标页面。
- * 全程只在本机执行，不经过任何中转服务器。
+ * 签到执行器。
+ * · 有直连接口的平台：后台线程带 Cookie / 令牌调官方 API，几十毫秒出结果；
+ * · 只有页面入口的平台：隐藏 WebView 打开一次，让页面自己完成发放。
  */
 public class CheckinEngine {
 
@@ -30,55 +33,18 @@ public class CheckinEngine {
     }
 
     private final Activity act;
-    private WebView web;
+    private final WebView web;
     private final Handler h = new Handler(Looper.getMainLooper());
+    private final ExecutorService pool = Executors.newSingleThreadExecutor();
 
     private final List<Service> queue = new ArrayList<>();
     private int idx;
     private int okCount;
-    private boolean clicked;
     private Service current;
     private Listener listener;
-    private int gapMs = 1200;
-
-    private final Runnable timeoutR = () -> deliver(Service.ST_FAIL, "加载超时");
-
-    private final Runnable verifyR = () -> {
-        if (current == null) {
-            return;
-        }
-        web.evaluateJavascript(Repo.VERIFY_JS, value -> {
-            JSONObject o = parse(value);
-            String s = o == null ? "ERR" : o.optString("s", "ERR");
-            String m = o == null ? "" : o.optString("m", "");
-            if ("OK".equals(s)) {
-                deliver(Service.ST_OK, m.length() > 0 ? m : "签到成功");
-            } else if ("LOGIN".equals(s)) {
-                deliver(Service.ST_LOGIN, "需要登录");
-            } else if (clicked) {
-                deliver(Service.ST_OK, "已触发签到");
-            } else {
-                deliver(Service.ST_FAIL, "未找到签到入口");
-            }
-        });
-    };
-
-    private final Runnable actionR = () -> {
-        if (current == null) {
-            return;
-        }
-        String js = (current.action == null || current.action.trim().isEmpty())
-                ? Repo.GENERIC_ACTION : current.action;
-        web.evaluateJavascript(js, value -> {
-            clicked = false;
-            JSONObject o = parse(value);
-            if (o != null) {
-                clicked = o.optBoolean("c", false);
-            }
-            h.removeCallbacks(verifyR);
-            h.postDelayed(verifyR, 1800);
-        });
-    };
+    private int gapMs = 600;
+    private boolean clicked;
+    private boolean cancelled;
 
     public CheckinEngine(Activity act) {
         this.act = act;
@@ -91,7 +57,8 @@ public class CheckinEngine {
         s.setBlockNetworkImage(true);
         s.setCacheMode(WebSettings.LOAD_DEFAULT);
         s.setMixedContentMode(WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE);
-        s.setUserAgentString(s.getUserAgentString());
+        s.setUseWideViewPort(true);
+        s.setLoadWithOverviewMode(true);
         web.setBackgroundColor(0x00000000);
         web.setLayoutParams(new ViewGroup.LayoutParams(Ui.dp(360), Ui.dp(640)));
         web.setAlpha(0.01f);
@@ -106,41 +73,44 @@ public class CheckinEngine {
             @Override
             public void onPageFinished(WebView view, String url) {
                 super.onPageFinished(view, url);
-                h.removeCallbacks(actionR);
-                h.postDelayed(actionR, 1400);
-            }
-
-            @Override
-            public void onReceivedError(WebView view, int errorCode, String description, String failingUrl) {
-                super.onReceivedError(view, errorCode, description, failingUrl);
-                h.removeCallbacks(actionR);
-                deliver(Service.ST_FAIL, "网络错误");
+                if (current == null || !Api.visitOnly(current)) {
+                    return;
+                }
+                h.postDelayed(() -> {
+                    if (current != null) {
+                        web.evaluateJavascript(Repo.CLICK_JS, v -> {
+                            JSONObject o = parse(v);
+                            clicked = o != null && o.optBoolean("c", false);
+                            h.postDelayed(CheckinEngine.this::verifyVisit, 1800);
+                        });
+                    }
+                }, 4500);
             }
         });
+    }
+
+    public ViewGroup getView() {
+        return web;
     }
 
     public boolean isBusy() {
         return current != null || idx < queue.size();
     }
 
-    public WebView getView() {
-        return web;
-    }
-
     public void run(List<Service> list, int delayMs, Listener l) {
         cancel();
+        cancelled = false;
         queue.clear();
-        for (Service s : list) {
-            queue.add(s);
-        }
+        queue.addAll(list);
         idx = 0;
         okCount = 0;
         listener = l;
-        gapMs = Math.max(400, delayMs);
-        loadNext();
+        gapMs = Math.max(200, delayMs);
+        step();
     }
 
     public void cancel() {
+        cancelled = true;
         h.removeCallbacksAndMessages(null);
         web.stopLoading();
         queue.clear();
@@ -151,51 +121,112 @@ public class CheckinEngine {
 
     public void destroy() {
         cancel();
+        pool.shutdownNow();
         try {
             web.destroy();
         } catch (Exception ignored) {
         }
     }
 
-    private void loadNext() {
+    /** 单个平台，给「卡片上的签到按钮」用。 */
+    public void runOne(Service s, Listener l) {
+        List<Service> one = new ArrayList<>();
+        one.add(s);
+        run(one, 0, l);
+    }
+
+    private void step() {
+        if (cancelled) {
+            return;
+        }
         if (idx >= queue.size()) {
-            int ok = okCount;
-            int total = queue.size();
-            current = null;
-            if (listener != null) {
-                listener.onDone(ok, total);
-            }
+            finished();
             return;
         }
         current = queue.get(idx);
         clicked = false;
-        h.removeCallbacks(timeoutR);
-        h.postDelayed(timeoutR, 26000);
         if (listener != null) {
             listener.onStart(current);
         }
-        try {
-            web.stopLoading();
-            if (current.checkinUrl == null || current.checkinUrl.trim().isEmpty()) {
-                deliver(Service.ST_FAIL, "未设置签到页");
-                return;
-            }
-            web.loadUrl(current.checkinUrl);
-        } catch (Exception e) {
-            deliver(Service.ST_FAIL, "无法打开页面");
+        final Service s = current;
+        if (Api.visitOnly(s)) {
+            visit(s);
+        } else {
+            pool.execute(() -> {
+                final Api.Out out = Api.run(s, Store.cred(act, s.id), true);
+                h.post(() -> {
+                    if (!cancelled && current == s) {
+                        deliver(out.status, out.msg);
+                    }
+                });
+            });
         }
     }
 
+    // ---------- 访问型平台 ----------
+
+    private void visit(Service s) {
+        if (s.checkinUrl == null || s.checkinUrl.length() == 0) {
+            deliver(Service.ST_FAIL, "没有配置页面地址");
+            return;
+        }
+        h.postDelayed(() -> {
+            if (current != s) {
+                return;
+            }
+            try {
+                web.stopLoading();
+                web.loadUrl(s.checkinUrl);
+            } catch (Exception e) {
+                deliver(Service.ST_FAIL, "页面打不开");
+            }
+        }, 120);
+        h.postDelayed(() -> {
+            if (current == s) {
+                verifyVisit();
+            }
+        }, 26000);
+    }
+
+    private void verifyVisit() {
+        if (current == null) {
+            return;
+        }
+        final Service s = current;
+        web.evaluateJavascript(Repo.VERIFY_JS, value -> {
+            JSONObject o = parse(value);
+            String st = o == null ? "ERR" : o.optString("s", "ERR");
+            String m = o == null ? "" : o.optString("m", "");
+            if ("OK".equals(st)) {
+                deliver(Service.ST_OK, m.length() > 0 ? "页面确认：" + m : "页面已确认签到");
+                return;
+            }
+            if ("LOGIN".equals(st)) {
+                deliver(Service.ST_LOGIN, "登录已失效，请重新登录");
+                return;
+            }
+            if (clicked) {
+                deliver(Service.ST_OK, "已在页面触发签到");
+                return;
+            }
+            if ("qwenwork".equals(s.id)) {
+                deliver(Service.ST_OK, "已打开页面，每日额度由服务端自动发放");
+            } else {
+                deliver(Service.ST_FAIL, "网页端没有签到入口，需在桌面端签到");
+            }
+        });
+    }
+
+    // ---------- 结果 ----------
+
     private void deliver(int status, String msg) {
-        h.removeCallbacks(timeoutR);
-        h.removeCallbacks(actionR);
-        h.removeCallbacks(verifyR);
         if (current == null) {
             return;
         }
         Service s = current;
         s.lastStatus = status;
         s.lastTime = System.currentTimeMillis();
+        s.lastMsg = msg == null ? "" : msg;
         Store.updateService(act, s);
         Store.addHistory(act, s, status, msg);
         if (status == Service.ST_OK || status == Service.ST_ALREADY) {
@@ -204,16 +235,20 @@ public class CheckinEngine {
         if (listener != null) {
             listener.onResult(s, status, msg);
         }
+        current = null;
         idx++;
-        Service next = idx < queue.size() ? queue.get(idx) : null;
-        if (next == null) {
-            current = null;
-            if (listener != null) {
-                listener.onDone(okCount, queue.size());
-            }
-            return;
+        if (idx >= queue.size()) {
+            finished();
+        } else {
+            h.postDelayed(this::step, gapMs);
         }
-        h.postDelayed(this::loadNext, gapMs);
+    }
+
+    private void finished() {
+        current = null;
+        if (listener != null) {
+            listener.onDone(okCount, queue.size());
+        }
     }
 
     private static JSONObject parse(String raw) {

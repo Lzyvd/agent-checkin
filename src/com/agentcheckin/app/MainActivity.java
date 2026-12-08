@@ -20,7 +20,7 @@ import java.util.List;
 /** 单 Activity + 三个页面，底部 MD3 导航栏。 */
 public class MainActivity extends Activity implements HomePage.Callback, SettingsPage.Callback {
 
-    public static final String VERSION = "1.0.0";
+    public static final String VERSION = "1.1.0";
     private static final int REQ_WEB = 1001;
 
     private Theme t;
@@ -210,26 +210,55 @@ public class MainActivity extends Activity implements HomePage.Callback, Setting
             return;
         }
         Store.prefs(this).edit().putBoolean(Store.K_GUIDED, true).apply();
-        Sheets.alert(this, t, "先登录一次",
-                "每个平台第一次使用，需要在页面里登录一次。Cookie 由系统 WebView 保存在本机，之后点「签到」就能直接运行。\n\n"
-                        + "如果自动没认出签到按钮：可以在页面里手动签到，再按「标记已签」；"
-                        + "也可以在右上角菜单里把当前页设为签到页。",
-                "开始使用", null, null, null);
+        Sheets.alert(this, t, "先登录一次，之后只点签到",
+                "每个平台第一次使用：点卡片进入登录页，用账号登录后按右上角「保存」。\n\n"
+                        + "保存的是系统 WebView 里的 Cookie 和页面令牌，只留在本机。"
+                        + "之后点「签到」就会直接调用该平台的签到接口，不需要再打开页面。",
+                "知道了", null, null, null);
     }
 
     // ---------- 首页回调 ----------
 
     @Override
-    public void openService(Service s, boolean auto) {
-        Intent it = new Intent(this, CheckinWebActivity.class);
-        it.putExtra(CheckinWebActivity.EXTRA_ID, s.id);
-        it.putExtra(CheckinWebActivity.EXTRA_AUTO, auto);
-        startActivityForResult(it, REQ_WEB);
+    public void checkin(Service s) {
+        if (engine.isBusy()) {
+            snack("正在签到中，请稍候");
+            return;
+        }
+        if (!Store.hasCred(this, s.id)) {
+            login(s);
+            return;
+        }
+        snack("正在签到 · " + s.name);
+        engine.runOne(s, new CheckinEngine.Listener() {
+            @Override
+            public void onStart(Service x) {
+            }
+
+            @Override
+            public void onResult(Service x, int status, String msg) {
+                if (home != null) {
+                    home.reload();
+                }
+            }
+
+            @Override
+            public void onDone(int ok, int total) {
+                snack(doneText(s, ok));
+            }
+        });
     }
 
     @Override
-    public void editService(Service s) {
-        openService(s, false);
+    public void login(Service s) {
+        Intent it = new Intent(this, CheckinWebActivity.class);
+        it.putExtra(CheckinWebActivity.EXTRA_ID, s.id);
+        startActivityForResult(it, REQ_WEB);
+    }
+
+    private String doneText(Service s, int ok) {
+        String m = s.lastMsg != null && s.lastMsg.length() > 0 ? s.lastMsg : s.statusText();
+        return s.name + " · " + m;
     }
 
     @Override
@@ -240,20 +269,27 @@ public class MainActivity extends Activity implements HomePage.Callback, Setting
         }
         List<Service> all = Store.services(this);
         final List<Service> todo = new ArrayList<>();
+        int noLogin = 0;
         for (Service s : all) {
-            if (!s.doneToday()) {
-                todo.add(s);
+            if (s.doneToday()) {
+                continue;
             }
+            if (!Store.hasCred(this, s.id)) {
+                noLogin++;
+                continue;
+            }
+            todo.add(s);
         }
         if (todo.isEmpty()) {
-            snack("今天已经全部签完");
+            snack(noLogin > 0 ? "还有 " + noLogin + " 个平台没登录，点卡片登录一次" : "今天已经全部签完");
             return;
         }
         batchRunning = true;
         fab.setEnabled(false);
         fab.setAlpha(0.55f);
-        int delay = Store.prefs(this).getInt(Store.K_DELAY, 2) * 1000;
+        int delay = Math.max(200, Store.prefs(this).getInt(Store.K_DELAY, 2) * 250);
         final int total = todo.size();
+        final int skip = noLogin;
         engine.run(todo, delay, new CheckinEngine.Listener() {
             private int step;
 
@@ -278,7 +314,8 @@ public class MainActivity extends Activity implements HomePage.Callback, Setting
                 if (home != null) {
                     home.reload();
                 }
-                snack("完成：" + ok + "/" + tt + " 个平台已签到");
+                String tail = skip > 0 ? "（" + skip + " 个未登录已跳过）" : "";
+                snack("完成：" + ok + "/" + tt + " 个平台已签到" + tail);
             }
         });
     }
@@ -329,8 +366,17 @@ public class MainActivity extends Activity implements HomePage.Callback, Setting
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
-        if (requestCode == REQ_WEB && home != null) {
+        if (requestCode != REQ_WEB) {
+            return;
+        }
+        if (home != null) {
             home.reload();
+        }
+        if (data != null && data.getBooleanExtra(CheckinWebActivity.EXTRA_AUTO, false)) {
+            Service s = Store.find(this, data.getStringExtra(CheckinWebActivity.EXTRA_ID));
+            if (s != null && !engine.isBusy()) {
+                checkin(s);
+            }
         }
     }
 

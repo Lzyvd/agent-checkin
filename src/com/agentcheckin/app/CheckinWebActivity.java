@@ -1,12 +1,12 @@
 package com.agentcheckin.app;
 
 import android.app.Activity;
+import android.content.Intent;
 import android.content.res.ColorStateList;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
-import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.webkit.CookieManager;
@@ -22,22 +22,23 @@ import android.widget.TextView;
 import org.json.JSONObject;
 import org.json.JSONTokener;
 
-/** 内嵌页面：登录、校准签到页、手动兜底。 */
+import java.util.LinkedHashSet;
+
+/** 登录页：用户自己登录一次，App 只读取 WebView 里的 Cookie / 页面存储，不发往任何第三方。 */
 public class CheckinWebActivity extends Activity {
 
     public static final String EXTRA_ID = "id";
     public static final String EXTRA_AUTO = "auto";
+    public static final String EXTRA_SAVED = "saved";
 
     private Theme t;
     private Service s;
     private WebView web;
     private ProgressBar bar;
-    private TextView tipText;
-    private TextView tipAction;
-    private boolean autoMode;
-    private String lastAutoUrl;
-    private int autoRuns;
-    private boolean finishedOk;
+    private TextView tip;
+    private TextView saveBtn;
+    private boolean busy;
+    private boolean saved;
     private final Handler h = new Handler(Looper.getMainLooper());
 
     @Override
@@ -47,13 +48,11 @@ public class CheckinWebActivity extends Activity {
         Theme.invalidate();
         t = Theme.get(this);
 
-        String id = getIntent().getStringExtra(EXTRA_ID);
-        s = Store.find(this, id);
+        s = Store.find(this, getIntent().getStringExtra(EXTRA_ID));
         if (s == null) {
             finish();
             return;
         }
-        autoMode = getIntent().getBooleanExtra(EXTRA_AUTO, false);
 
         getWindow().setStatusBarColor(0);
         getWindow().setNavigationBarColor(0);
@@ -65,10 +64,11 @@ public class CheckinWebActivity extends Activity {
         getWindow().getDecorView().setSystemUiVisibility(flags);
 
         buildUi();
-        String url = s.checkinUrl != null && s.checkinUrl.length() > 0 ? s.checkinUrl : s.loginUrl;
-        web.loadUrl(url);
-        if (autoMode) {
-            tipText.setText("正在尝试自动签到，页面加载完成后会自动点击");
+        web.loadUrl(s.loginUrl);
+        Cred old = Store.cred(this, s.id);
+        if (old.valid()) {
+            tip.setText("已保存过登录状态（" + Store.prettyTime(old.ts)
+                    + "）。重新登录后点「保存登录状态」即可覆盖。");
         }
     }
 
@@ -78,18 +78,22 @@ public class CheckinWebActivity extends Activity {
         root.setPadding(0, Ui.statusBarHeight(this), 0, 0);
 
         LinearLayout top = Ui.row(this);
-        top.setPadding(Ui.dp(2), Ui.dp(4), Ui.dp(2), Ui.dp(4));
+        top.setPadding(Ui.dp(2), Ui.dp(4), Ui.dp(10), Ui.dp(4));
         top.addView(Widgets.iconButton(this, t, R.drawable.ic_back, t.onSurface, "返回", v -> closePage()));
 
         LinearLayout col = Ui.column(this);
-        TextView name = Ui.text(this, s.name, 16, t.onSurface, true);
-        TextView host = Ui.text(this, hostOf(s.checkinUrl), 11, t.onSurfaceVariant, false);
+        TextView name = Ui.text(this, s.name, 15.5f, t.onSurface, true);
+        TextView host = Ui.text(this, hostOf(s.loginUrl), 11, t.onSurfaceVariant, false);
         col.addView(name);
         col.addView(host);
         LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
         clp.leftMargin = Ui.dp(6);
         top.addView(col, clp);
 
+        saveBtn = Widgets.button(this, t, "保存", Widgets.FILLED, true, v -> save());
+        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, Ui.dp(38));
+        top.addView(saveBtn, blp);
         top.addView(Widgets.iconButton(this, t, R.drawable.ic_more, t.onSurface, "更多", v -> showMenu()));
         root.addView(top, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(60)));
 
@@ -120,11 +124,7 @@ public class CheckinWebActivity extends Activity {
         web.setWebChromeClient(new WebChromeClient() {
             @Override
             public void onProgressChanged(WebView view, int p) {
-                if (p >= 100) {
-                    bar.setVisibility(View.INVISIBLE);
-                } else {
-                    bar.setVisibility(View.VISIBLE);
-                }
+                bar.setVisibility(p >= 100 ? View.INVISIBLE : View.VISIBLE);
             }
         });
 
@@ -133,35 +133,160 @@ public class CheckinWebActivity extends Activity {
             public void onPageFinished(WebView view, String url) {
                 super.onPageFinished(view, url);
                 bar.setVisibility(View.INVISIBLE);
-                // 登录成功会跳转一次页面，这里允许自动重试，最多 3 次
-                if (autoMode && !finishedOk && autoRuns < 3 && url != null && !url.equals(lastAutoUrl)) {
-                    lastAutoUrl = url;
-                    autoRuns++;
-                    h.postDelayed(() -> runScript(false), 1200);
+                if (!saved && !busy) {
+                    Cred old = Store.cred(CheckinWebActivity.this, s.id);
+                    if (!old.valid()) {
+                        tip.setText("还没保存过。登录成功后点右上角「保存」，之后就能一键签到。");
+                    }
                 }
             }
         });
 
         root.addView(web, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
-        LinearLayout tip = Ui.row(this);
-        tip.setBackgroundColor(t.sContainer);
-        Ui.pad(tip, 16, 10, 8, 10);
-        tipText = Ui.text(this, "登录后点右上角「运行签到脚本」，或直接在页面里手动签到", 11.5f,
-                t.onSurfaceVariant, false);
-        tipText.setMaxLines(2);
-        tip.addView(tipText, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        tipAction = Widgets.button(this, t, "标记已签", Widgets.TONAL, true, v -> markOk("已手动标记为今日已签"));
-        LinearLayout.LayoutParams alp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, Ui.dp(36));
-        alp.leftMargin = Ui.dp(10);
-        tip.addView(tipAction, alp);
-        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        tip.setPadding(Ui.dp(16), Ui.dp(10), Ui.dp(8), Ui.dp(10) + Ui.navBarHeight(this));
-        root.addView(tip, tlp);
+        LinearLayout bottom = Ui.row(this);
+        bottom.setBackgroundColor(t.sContainer);
+        bottom.setPadding(Ui.dp(16), Ui.dp(12), Ui.dp(16), Ui.dp(12) + Ui.navBarHeight(this));
+        tip = Ui.text(this, "在下方页面完成登录 → 点右上角「保存」→ 自动签到", 11.5f, t.onSurfaceVariant, false);
+        tip.setMaxLines(3);
+        bottom.addView(tip, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        root.addView(bottom);
 
         setContentView(root);
+    }
+
+    private void save() {
+        if (busy) {
+            return;
+        }
+        busy = true;
+        saveBtn.setEnabled(false);
+        saveBtn.setAlpha(0.6f);
+        tip.setText("正在读取 Cookie 与页面存储…");
+
+        web.evaluateJavascript(Repo.STORAGE_JS, value -> {
+            JSONObject o = parse(value);
+            JSONObject kv = o == null ? new JSONObject() : o.optJSONObject("kv");
+            String cookie = cookiesFor(s.loginUrl, s.apiHost);
+            Cred c = new Cred();
+            c.cookie = cookie;
+            c.ts = System.currentTimeMillis();
+            if (kv != null) {
+                c.kv = kv;
+            }
+            c.account = guessAccount(c);
+            if (cookie.length() == 0 && c.kv.length() == 0) {
+                busy = false;
+                saveBtn.setEnabled(true);
+                saveBtn.setAlpha(1f);
+                tip.setText("还没读到登录状态：请先在页面里完成登录（扫码或手机号），再点保存。");
+                return;
+            }
+            Store.saveCred(this, s.id, c);
+            CookieManager.getInstance().flush();
+            saved = true;
+            h.postDelayed(this::runNow, 260);
+        });
+    }
+
+    /** 保存完立刻跑一次签到，用户不用再回首页点一次。 */
+    private void runNow() {
+        tip.setText("已保存，正在签到…");
+        final Cred c = Store.cred(this, s.id);
+        if (Api.visitOnly(s)) {
+            tip.setText("已保存。回到首页点「签到」即可打开页面领取。");
+            h.postDelayed(() -> closeWithAuto(true), 700);
+            return;
+        }
+        new Thread(() -> {
+            final Api.Out out = Api.run(s, c, true);
+            h.post(() -> {
+                s.lastStatus = out.status;
+                s.lastTime = System.currentTimeMillis();
+                s.lastMsg = out.msg;
+                Store.updateService(this, s);
+                Store.addHistory(this, s, out.status, out.msg);
+                tip.setText("已保存 · " + out.msg);
+                h.postDelayed(() -> closeWithAuto(false), 900);
+            });
+        }).start();
+    }
+
+    private void closeWithAuto(boolean auto) {
+        Intent data = new Intent();
+        data.putExtra(EXTRA_ID, s.id);
+        data.putExtra(EXTRA_AUTO, auto);
+        setResult(RESULT_OK, data);
+        finish();
+    }
+
+    private String cookiesFor(String... urls) {
+        LinkedHashSet<String> set = new LinkedHashSet<>();
+        CookieManager cm = CookieManager.getInstance();
+        for (String u : urls) {
+            if (u == null || u.length() == 0) {
+                continue;
+            }
+            try {
+                String c = cm.getCookie(u);
+                if (c == null) {
+                    continue;
+                }
+                for (String p : c.split(";")) {
+                    String x = p.trim();
+                    if (x.length() > 0) {
+                        set.add(x);
+                    }
+                }
+            } catch (Exception ignored) {
+            }
+        }
+        StringBuilder sb = new StringBuilder();
+        for (String x : set) {
+            if (sb.length() > 0) {
+                sb.append("; ");
+            }
+            sb.append(x);
+        }
+        return sb.toString();
+    }
+
+    private String guessAccount(Cred c) {
+        String mail = c.find("email", "account", "userName", "nickname");
+        if (mail.length() > 0 && mail.length() < 60) {
+            return mail;
+        }
+        return "";
+    }
+
+    private void showMenu() {
+        String[] items = {"重新加载页面", "清除这个平台的登录状态", "清除全部登录状态"};
+        int[] icons = {R.drawable.ic_refresh, R.drawable.ic_cookie, R.drawable.ic_delete};
+        Sheets.sheet(this, t, s.name, items, icons, i -> {
+            if (i == 0) {
+                web.reload();
+            } else if (i == 1) {
+                Sheets.alert(this, t, "清除登录状态？",
+                        "会删除已保存的 Cookie 快照，下次需要重新登录。",
+                        "清除", () -> {
+                            Store.clearCred(this, s.id);
+                            s.lastStatus = Service.ST_NONE;
+                            s.lastTime = 0L;
+                            Store.updateService(this, s);
+                            tip.setText("已清除该平台的登录状态");
+                        }, "取消", null);
+            } else {
+                Sheets.alert(this, t, "清除全部登录状态？",
+                        "所有平台都需要重新登录一次。",
+                        "清除", () -> {
+                            Store.clearAllCred(this);
+                            CookieManager cm = CookieManager.getInstance();
+                            cm.removeAllCookies(null);
+                            cm.flush();
+                            tip.setText("已清除全部登录状态");
+                        }, "取消", null);
+            }
+        });
     }
 
     private static String hostOf(String url) {
@@ -176,94 +301,8 @@ public class CheckinWebActivity extends Activity {
         }
     }
 
-    private void runScript(boolean manual) {
-        if (finishedOk) {
-            return;
-        }
-        String js = (s.action == null || s.action.trim().isEmpty()) ? Repo.GENERIC_ACTION : s.action;
-        tipText.setText("正在页面中查找签到按钮…");
-        web.evaluateJavascript(js, value -> {
-            boolean clicked = false;
-            JSONObject o = parse(value);
-            if (o != null) {
-                clicked = o.optBoolean("c", false);
-            }
-            if (!clicked && manual) {
-                tipText.setText("没找到签到按钮，请在页面里手动点一下，再按「标记已签」");
-            }
-            h.postDelayed(this::verify, 1700);
-        });
-    }
-
-    private void verify() {
-        web.evaluateJavascript(Repo.VERIFY_JS, value -> {
-            JSONObject o = parse(value);
-            String st = o == null ? "ERR" : o.optString("s", "ERR");
-            if ("OK".equals(st)) {
-                String m = o.optString("m", "已签到");
-                markOk("检测到「" + m + "」，已记入今日记录");
-            } else if ("LOGIN".equals(st)) {
-                tipText.setText("还没有登录：请先在页面里登录，然后点右上角运行签到");
-            } else {
-                tipText.setText("未检测到签到结果。若页面已显示签到成功，请按「标记已签」");
-            }
-        });
-    }
-
-    private void markOk(String msg) {
-        if (!finishedOk) {
-            s.lastStatus = Service.ST_OK;
-            s.lastTime = System.currentTimeMillis();
-            Store.updateService(this, s);
-            Store.addHistory(this, s, Service.ST_OK, msg);
-            finishedOk = true;
-        }
-        tipText.setText(msg);
-        tipAction.setText("完成");
-        tipAction.setOnClickListener(v -> closePage());
-        CookieManager.getInstance().flush();
-    }
-
-    private void showMenu() {
-        String[] items = {"运行签到脚本", "用当前页作为签到页", "编辑签到脚本", "重新加载页面", "清除本站登录状态"};
-        int[] icons = {R.drawable.ic_bolt, R.drawable.ic_bookmark, R.drawable.ic_edit,
-                R.drawable.ic_refresh, R.drawable.ic_cookie};
-        Sheets.sheet(this, t, s.name, items, icons, i -> {
-            if (i == 0) {
-                runScript(true);
-            } else if (i == 1) {
-                String u = web.getUrl();
-                if (u != null && u.startsWith("http")) {
-                    s.checkinUrl = u;
-                    Store.updateService(this, s);
-                    tipText.setText("已把当前页设为签到页，下次会直接打开这里");
-                }
-            } else if (i == 2) {
-                Sheets.input(this, t, "签到脚本", "返回 JSON，例如 JSON.stringify({c:true})",
-                        s.action, "保存", txt -> {
-                            if (txt != null && txt.trim().length() > 0) {
-                                s.action = txt;
-                                Store.updateService(this, s);
-                                tipText.setText("脚本已保存");
-                            }
-                        });
-            } else if (i == 3) {
-                web.reload();
-            } else {
-                Sheets.alert(this, t, "清除登录状态？", "该操作会让所有平台退出网页登录。",
-                        "清除", () -> {
-                            CookieManager cm = CookieManager.getInstance();
-                            cm.removeAllCookies(null);
-                            cm.flush();
-                            web.reload();
-                            tipText.setText("已清除登录状态");
-                        }, "取消", null);
-            }
-        });
-    }
-
     private void closePage() {
-        setResult(RESULT_OK);
+        setResult(saved ? RESULT_OK : RESULT_CANCELED);
         finish();
     }
 
@@ -273,7 +312,6 @@ public class CheckinWebActivity extends Activity {
             web.goBack();
             return;
         }
-        setResult(RESULT_OK);
         super.onBackPressed();
     }
 

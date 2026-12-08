@@ -22,6 +22,7 @@ public final class Store {
     private static final String PREF = "agent_checkin";
     private static final String K_SERVICES = "services";
     private static final String K_HISTORY = "history";
+    private static final String K_CRED = "cred_";
 
     private Store() {
     }
@@ -50,7 +51,36 @@ public final class Store {
         if (out.isEmpty()) {
             out.addAll(Repo.defaults());
         }
-        return out;
+        return migrate(out);
+    }
+
+    /** 老版本存档里没有 apiHost / mode，这里按 id 用内置配置补齐，保留签到记录。 */
+    private static List<Service> migrate(List<Service> list) {
+        List<Service> defs = Repo.defaults();
+        for (Service s : list) {
+            for (Service d : defs) {
+                if (!d.id.equals(s.id)) {
+                    continue;
+                }
+                if (s.apiHost == null || s.apiHost.length() == 0) {
+                    s.apiHost = d.apiHost;
+                }
+                if (s.mode == null || s.mode.length() == 0) {
+                    s.mode = d.mode;
+                }
+                if (s.checkinUrl == null || s.checkinUrl.length() == 0) {
+                    s.checkinUrl = d.checkinUrl;
+                }
+                if (s.loginUrl == null || s.loginUrl.length() == 0) {
+                    s.loginUrl = d.loginUrl;
+                }
+                if (s.name == null || s.name.length() == 0) {
+                    s.name = d.name;
+                }
+                break;
+            }
+        }
+        return list;
     }
 
     public static void saveServices(Context c, List<Service> list) {
@@ -79,6 +109,34 @@ public final class Store {
             }
         }
         return null;
+    }
+
+    // ---------- 登录态（Cookie + 页面存储） ----------
+
+    public static Cred cred(Context c, String id) {
+        return Cred.fromJson(prefs(c).getString(K_CRED + id, ""));
+    }
+
+    public static boolean hasCred(Context c, String id) {
+        return cred(c, id).valid();
+    }
+
+    public static void saveCred(Context c, String id, Cred cred) {
+        prefs(c).edit().putString(K_CRED + id, cred.toJson()).apply();
+    }
+
+    public static void clearCred(Context c, String id) {
+        prefs(c).edit().remove(K_CRED + id).apply();
+    }
+
+    public static void clearAllCred(Context c) {
+        SharedPreferences.Editor e = prefs(c).edit();
+        for (String k : prefs(c).getAll().keySet()) {
+            if (k.startsWith(K_CRED)) {
+                e.remove(k);
+            }
+        }
+        e.apply();
     }
 
     // ---------- 历史 ----------

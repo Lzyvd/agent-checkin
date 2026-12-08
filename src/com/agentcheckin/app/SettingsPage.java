@@ -110,8 +110,8 @@ public class SettingsPage {
         body.addView(group("关于", about));
 
         TextView foot = Ui.text(act,
-                "本应用不含任何服务端，所有页面请求由系统 WebView 直接发往各平台官方站点。\n"
-                        + "签到脚本只是模拟点击页面上的签到按钮，不修改平台数据，也不会向第三方上传 Cookie。",
+                "本应用不含任何服务端，签到请求由手机直接发往各平台官方域名。\n"
+                        + "Cookie 与令牌只保存在本机，不上传第三方；卸载应用即清除。",
                 11, t.onSurfaceVariant, false);
         foot.setLineSpacing(Ui.dp(4), 1f);
         foot.setPadding(Ui.dp(6), Ui.dp(4), Ui.dp(6), 0);
@@ -196,6 +196,7 @@ public class SettingsPage {
                     cm.removeAllCookies(null);
                     cm.flush();
                     WebStorage.getInstance().deleteAllData();
+                    Store.clearAllCred(act);
                     if (cb != null) {
                         cb.toast("已清除登录状态");
                     }
@@ -223,9 +224,9 @@ public class SettingsPage {
 
     private void showExplain() {
         Sheets.alert(act, t, "登录状态留在本机",
-                "第一次使用某个平台时，需要在页面里正常登录一次。Cookie 由系统 WebView 保存，"
-                        + "应用本身不读取、不上传。\n\n"
-                        + "「签到」只是在你已登录的页面里点击一次按钮，和手动点击等价。",
+                "第一次使用某个平台时，点卡片进入登录页正常登录，然后按右上角「保存」。"
+                        + "保存下来的是系统 WebView 的 Cookie 与页面里的登录令牌，只写在本机。\n\n"
+                        + "点「签到」时，这些凭据只发回该平台自己的域名，不经过任何第三方服务器。",
                 "明白了", null, null, null);
     }
 }

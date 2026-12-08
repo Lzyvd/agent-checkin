@@ -3,7 +3,7 @@ package com.agentcheckin.app;
 import org.json.JSONException;
 import org.json.JSONObject;
 
-/** 一个待签到的 Agent 平台。 */
+/** 一个待签到的平台：去哪登录、调哪个接口、以及最近一次结果。 */
 public class Service {
 
     public static final int ST_NONE = 0;
@@ -19,17 +19,20 @@ public class Service {
     public int color;
     public String loginUrl;
     public String checkinUrl;
-    public String action;
+    public String apiHost;
+    public String mode;      // api / visit
     public String hint;
+    public String action;    // 保留字段，兼容旧版本存储
 
     public int lastStatus = ST_NONE;
     public long lastTime = 0L;
+    public String lastMsg = "";
 
     public Service() {
     }
 
     public Service(String id, String name, String mono, String tag, int color,
-                   String loginUrl, String checkinUrl, String hint) {
+                   String loginUrl, String checkinUrl, String apiHost, String mode, String hint) {
         this.id = id;
         this.name = name;
         this.mono = mono;
@@ -37,8 +40,10 @@ public class Service {
         this.color = color;
         this.loginUrl = loginUrl;
         this.checkinUrl = checkinUrl;
+        this.apiHost = apiHost;
+        this.mode = mode;
         this.hint = hint;
-        this.action = Repo.GENERIC_ACTION;
+        this.action = Repo.CLICK_JS;
     }
 
     public boolean doneToday() {
@@ -53,7 +58,7 @@ public class Service {
             return "需要登录";
         }
         if (lastStatus == ST_FAIL && Store.isToday(lastTime)) {
-            return "未检测到";
+            return "签到失败";
         }
         return "今日未签";
     }
@@ -67,10 +72,13 @@ public class Service {
         s.color = color;
         s.loginUrl = loginUrl;
         s.checkinUrl = checkinUrl;
-        s.action = action;
+        s.apiHost = apiHost;
+        s.mode = mode;
         s.hint = hint;
+        s.action = action;
         s.lastStatus = lastStatus;
         s.lastTime = lastTime;
+        s.lastMsg = lastMsg;
         return s;
     }
 
@@ -84,10 +92,13 @@ public class Service {
             o.put("color", color);
             o.put("loginUrl", loginUrl);
             o.put("checkinUrl", checkinUrl);
-            o.put("action", action);
+            o.put("apiHost", apiHost);
+            o.put("mode", mode);
             o.put("hint", hint);
+            o.put("action", action);
             o.put("lastStatus", lastStatus);
             o.put("lastTime", lastTime);
+            o.put("lastMsg", lastMsg);
         } catch (JSONException ignored) {
         }
         return o;
@@ -102,10 +113,13 @@ public class Service {
         s.color = o.optInt("color", 0xFF6750A4);
         s.loginUrl = o.optString("loginUrl", "");
         s.checkinUrl = o.optString("checkinUrl", "");
-        s.action = o.optString("action", Repo.GENERIC_ACTION);
+        s.apiHost = o.optString("apiHost", "");
+        s.mode = o.optString("mode", "api");
         s.hint = o.optString("hint", "");
+        s.action = o.optString("action", Repo.CLICK_JS);
         s.lastStatus = o.optInt("lastStatus", ST_NONE);
         s.lastTime = o.optLong("lastTime", 0L);
+        s.lastMsg = o.optString("lastMsg", "");
         return s;
     }
 }

@@ -3,16 +3,23 @@ package com.agentcheckin.app;
 import java.util.ArrayList;
 import java.util.List;
 
-/** 内置的六个平台预设。地址可在应用内按实际页面「校准」。 */
+/** 六个平台的内置配置：登录页、签到接口、以及「只能靠打开页面完成」的标记。 */
 public final class Repo {
 
-    /**
-     * 通用签到动作：在页面里找最像「签到 / 领取」的按钮并点击。
-     * 返回 {c:true} 表示点到了，{c:false} 表示没找到。
-     */
-    public static final String GENERIC_ACTION =
+    /** 抓取页面存储：localStorage 记 L:，sessionStorage 记 S:。 */
+    public static final String STORAGE_JS =
+            "(function(){var o={};"
+                    + "try{for(var i=0;i<localStorage.length;i++){var k=localStorage.key(i);"
+                    + "var v=localStorage.getItem(k);if(v&&v.length<6000)o['L:'+k]=v;}}catch(e){}"
+                    + "try{for(var i=0;i<sessionStorage.length;i++){var k=sessionStorage.key(i);"
+                    + "var v=sessionStorage.getItem(k);if(v&&v.length<6000)o['S:'+k]=v;}}catch(e){}"
+                    + "try{return JSON.stringify({kv:o,ua:navigator.userAgent,href:location.href});}"
+                    + "catch(e){return '{}';}})();";
+
+    /** 在页面里找最像「签到 / 领取」的按钮并点击。 */
+    public static final String CLICK_JS =
             "(function(){try{"
-                    + "var kw=['立即签到','每日签到','去签到','签到','立即领取','领取奖励','领取','打卡',"
+                    + "var kw=['立即签到','每日签到','去签到','签到','立即领取','领取奖励','领取','打卡','立即体验',"
                     + "'check in','check-in','claim','collect'];"
                     + "var sel='button,a,[role=button],div[class*=btn],div[class*=Btn],"
                     + "div[class*=button],span[class*=btn],span[class*=Btn]';"
@@ -36,16 +43,22 @@ public final class Repo {
                     + "var raw=document.body?document.body.innerText:'';"
                     + "var t=raw.replace(/[\\s\\u00a0]+/g,'').toLowerCase();"
                     + "var ok=['签到成功','签到已完成','今日已签到','今日已签','已经签到','已签到',"
-                    + "'领取成功','已领取','今日已领取','明天再来','今日已领'];"
+                    + "'领取成功','已领取','今日已领取','明天再来','今日已领','已领取过'];"
                     + "for(var i=0;i<ok.length;i++){if(t.indexOf(ok[i])>=0)"
                     + "return JSON.stringify({s:'OK',m:ok[i]});}"
-                    + "var loginRe=/(密码登录|验证码登录|扫码登录|手机号登录|登录.注册|立即登录|sign in|log in|signin)/i;"
-                    + "if(loginRe.test(raw))return JSON.stringify({s:'LOGIN',m:'需要登录'});"
+                    + "var loginRe=/(密码登录|验证码登录|扫码登录|手机号登录|立即登录|sign in|log in|signin)/i;"
+                    + "if(loginRe.test(raw)&&t.length<2000)return JSON.stringify({s:'LOGIN',m:'需要登录'});"
                     + "if(/login|signin|passport|auth/i.test(location.href)&&t.length<800)"
                     + "return JSON.stringify({s:'LOGIN',m:'需要登录'});"
-                    + "if(t.length<40)return JSON.stringify({s:'LOGIN',m:'页面为空'});"
+                    + "if(t.length<40)return JSON.stringify({s:'NONE',m:'页面为空'});"
                     + "return JSON.stringify({s:'NONE',m:''});"
                     + "}catch(e){return JSON.stringify({s:'ERR',m:''+e});}})();";
+
+    /** 抓取积分数字，仅用于把结果写进记录。 */
+    public static final String CREDIT_JS =
+            "(function(){try{var t=(document.body?document.body.innerText:'').replace(/[\\s\\u00a0]+/g,' ');"
+                    + "var m=t.match(/(积分|额度|Credits?)[^0-9]{0,6}([0-9][0-9,.]*)/i);"
+                    + "return m?m[2]:'';}catch(e){return '';}})();";
 
     private Repo() {
     }
@@ -53,47 +66,47 @@ public final class Repo {
     public static List<Service> defaults() {
         List<Service> l = new ArrayList<>();
 
+        // WorkBuddy：接口直连（copilot.tencent.com）
         l.add(new Service(
-                "workbuddy", "WorkBuddy 加油站", "WB", "积分",
-                0xFF1A73E8,
-                "https://www.workbuddy.cn/",
-                "https://www.workbuddy.cn/",
-                "登录后进入「加油站 / 积分」页，把当前页设为签到页"));
+                "workbuddy", "WorkBuddy 加油站", "WB", "积分", 0xFF1A73E8,
+                "https://www.workbuddy.cn/app", "https://www.workbuddy.cn/app",
+                "https://www.workbuddy.cn", "api",
+                "每日 100 积分，连签 7 天共 1000"));
 
+        // Trae：接口直连（api.trae.cn）
         l.add(new Service(
-                "trae", "Trae 每日积分", "TR", "每日",
-                0xFF16A34A,
-                "https://www.trae.cn/",
-                "https://www.trae.cn/",
-                "登录后打开积分中心，领取当日额度"));
+                "trae", "Trae 每日积分", "TR", "每日", 0xFF16A34A,
+                "https://www.trae.cn/", "https://www.trae.cn/",
+                "https://api.trae.cn", "api",
+                "每日 100 积分，月底清零"));
 
+        // Qoder：接口直连（openapi.qoder.com.cn）
         l.add(new Service(
-                "qoder", "Qoder", "QD", "额度",
-                0xFF6366F1,
-                "https://qoder.com/",
-                "https://qoder.com/",
-                "登录后进入账户 / 用量页签到"));
+                "qoder", "Qoder", "QD", "额度", 0xFF6366F1,
+                "https://qoder.com/", "https://qoder.com/",
+                "https://qoder.com", "api",
+                "每日 100 Credits"));
 
+        // MiniMax Code：接口直连（agent.minimax.cn，MD5 签名）
         l.add(new Service(
-                "doubao", "豆包工作", "DB", "积分",
-                0xFF4E6EF2,
-                "https://www.doubao.com/",
-                "https://www.doubao.com/",
-                "登录后在「工作 / 我的」里找每日领取入口"));
+                "minimax", "MiniMax Code", "MM", "额度", 0xFFF05A28,
+                "https://agent.minimax.cn/", "https://agent.minimax.cn/",
+                "https://agent.minimax.cn", "api",
+                "每日 400 积分，第 4/7 天 1000"));
 
+        // 千问办公：每日 0 点服务端自动发放，打开页面即到账
         l.add(new Service(
-                "qianwen", "千万办公", "QW", "每日",
-                0xFFFF6A00,
-                "https://www.qianwen.com/",
-                "https://www.qianwen.com/",
-                "登录后打开办公版积分页签到"));
+                "qwenwork", "千问办公", "QW", "每日", 0xFFFF6A00,
+                "https://qwenwork.cn/app/", "https://qwenwork.cn/app/",
+                "", "visit",
+                "每日 100 积分，0 点自动发放"));
 
+        // 豆包工作：网页端仅展示额度，签到入口在桌面端
         l.add(new Service(
-                "minimax", "MiniMax Code", "MM", "额度",
-                0xFFF05A28,
-                "https://platform.minimax.cn/",
-                "https://platform.minimax.cn/",
-                "登录后进入控制台的权益 / 额度页领取"));
+                "doubao", "豆包工作", "DB", "积分", 0xFF4E6EF2,
+                "https://www.doubao.com/work/", "https://www.doubao.com/work/",
+                "", "visit",
+                "每日 200 额度，网页端自动发放"));
 
         return l;
     }
