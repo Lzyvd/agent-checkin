@@ -45,6 +45,8 @@ public class CheckinWebActivity extends Activity {
     /** MiniMax 页面会自动轮询登录令牌，命中后自动保存并签到。 */
     private int mmTries;
     private final Handler h = new Handler(Looper.getMainLooper());
+    /** 用同一个 Runnable 实例，才能被 removeCallbacks 真正取消。 */
+    private final Runnable mmProbe = this::probeMm;
 
     @Override
     protected void onCreate(Bundle b) {
@@ -175,8 +177,8 @@ public class CheckinWebActivity extends Activity {
                 if ("minimax".equals(s.id) && !saved) {
                     // 登录回到 agent.minimax.cn 后令牌才出现，这里自动等着捡
                     mmTries = 0;
-                    h.removeCallbacks(CheckinWebActivity.this::probeMm);
-                    h.postDelayed(CheckinWebActivity.this::probeMm, 1200);
+                    h.removeCallbacks(mmProbe);
+                    h.postDelayed(mmProbe, 1200);
                 }
             }
         });
@@ -322,7 +324,7 @@ public class CheckinWebActivity extends Activity {
                 return;
             }
             if (++mmTries <= 24) {
-                h.postDelayed(this::probeMm, 1500);
+                h.postDelayed(mmProbe, 1500);
             }
         });
     }
