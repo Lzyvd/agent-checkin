@@ -17,7 +17,7 @@
 3. 或使用 adb：
 
 ```bash
-adb install -r Agent-Checkin-1.8.0.apk
+adb install -r Agent-Checkin-1.9.0.apk
 ```
 
 > 安装包使用本地自签名证书（`CN=Agent Checkin`），非应用商店上架包，安装时出现「未知来源」提示属正常。签名与 1.8.0 一致，可直接覆盖安装，账号与登录态都不丢。
