@@ -14,7 +14,8 @@ import java.util.Map;
  * 接口来源（2026-12 实测）：
  *  · WorkBuddy  POST copilot.tencent.com/v2/billing/meter/{checkin-activity-status,daily-checkin}
  *  · Trae       POST api.trae.cn/trae/api/v2/ug/checkin_credits/{status,claim}
- *  · Qoder      GET  openapi.qoder.com.cn/sash/api/v1/me/campaigns + POST /{id}/claim
+ *  · Qoder      GET  {qoder.com|qoder.cn}/sash/api/v1/me/campaigns + POST /{id}/claim
+ *              国际版兜底 openapi.qoder.sh，国内版兜底 openapi.qoder.com.cn（仅会员可领）
  *  · MiniMax    GET|POST agent.minimax.cn/minimax-cloud/api/v1/signin/{status,claim}（MD5 签名）
  *  · 千问办公 / 豆包工作：没有可直连的领取接口，签到动作就是「打开页面」，由页面自身完成发放
  */
@@ -76,7 +77,7 @@ public final class Api {
         if ("trae".equals(s.id)) {
             return trae(s, c, claim);
         }
-        if ("qoder".equals(s.id)) {
+        if ("qoder".equals(s.id) || "qoder-cn".equals(s.id)) {
             return qoder(s, c, claim);
         }
         if ("workbuddy".equals(s.id)) {
@@ -100,12 +101,15 @@ public final class Api {
             h.put("Authorization", "Cloud-IDE-JWT " + token);
         }
         h.put("X-User-Region", "CN");
+        // 2026-12 起 claim 少了这个头会直接回 9004「订单参数不正确」，status 不需要但带上无妨。
+        // 优先用页面里真实存过的设备号，取不到就按令牌派生一个稳定的 16 位值。
+        h.put("x-device-id", traeDevice(c, token));
         h.put("Content-Type", "application/json");
         h.put("Origin", "https://www.trae.cn");
         h.put("Referer", "https://www.trae.cn/");
 
         Http.R r = Http.req(s.apiHost + "/trae/api/v2/ug/checkin_credits/status",
-                "POST", c.cookie, h, "{}");
+                "POST", c.cookie, h, "{\"req_source\":1}");
         if (r.code == -1) {
             return fail(Lang.f("网络不通：%s", r.body));
         }
@@ -134,7 +138,7 @@ public final class Api {
             return new Out(Service.ST_NONE, Lang.s("今日未签") + tail);
         }
         Http.R r2 = Http.req(s.apiHost + "/trae/api/v2/ug/checkin_credits/claim",
-                "POST", c.cookie, h, "{}");
+                "POST", c.cookie, h, "{\"req_source\":1}");
         JSONObject j2 = r2.json();
         if (j2 == null) {
             return fail(Lang.f("领取返回异常（HTTP %s）", r2.code));
@@ -146,12 +150,59 @@ public final class Api {
                     ? ok(Lang.f("签到成功，到账 %d 积分", got), got)
                     : ok(Lang.s("签到成功") + tail);
         }
+        int ecode = j2.optInt("code", -1);
+        if (ecode == 9004) {
+            return fail(Lang.s("Trae 风控未通过（设备标识被拒），请点卡片重新登录后再试"));
+        }
         return fail(j2.optString("message", Lang.s("领取失败")));
     }
 
-    // ---------------- Qoder ----------------
+    /**
+     * Trae 的 x-device-id：16 位的稳定标识。
+     * 页面登录态里如果本身就是设备号就直接用；否则按令牌做一次 MD5 取前 16 位，
+     * 同一个账号每次算出来都一样，不会因为重启 App 变成「另一台设备」。
+     */
+    private static String traeDevice(Cred c, String token) {
+        String saved = c.find("trae_device");
+        if (isDeviceId(saved)) {
+            return saved;
+        }
+        java.util.Iterator<String> it = c.kv.keys();
+        while (it.hasNext()) {
+            String k = it.next();
+            String lk = k.toLowerCase();
+            if (!lk.contains("device")) {
+                continue;
+            }
+            String v = c.kv.optString(k, "");
+            if (isDeviceId(v)) {
+                return v;
+            }
+        }
+        String seed = token.length() > 0 ? token : c.anyToken();
+        if (seed.length() == 0) {
+            seed = c.cookie;
+        }
+        return md5(seed).substring(0, 16);
+    }
+
+    private static boolean isDeviceId(String v) {
+        if (v == null) {
+            return false;
+        }
+        String s = v.trim();
+        return s.length() >= 8 && s.length() <= 64 && s.matches("[A-Za-z0-9_-]+");
+    }
+
+    // ---------------- Qoder（国际版 / 国内版） ----------------
 
     private static Out qoder(Service s, Cred c, boolean claim) {
+        // 两套账号体系彼此独立：域名、Cookie、令牌都不通用。
+        // 国际版：qoder.com + openapi.qoder.sh；国内版：qoder.cn + openapi.qoder.com.cn
+        boolean cn = "qoder-cn".equals(s.id);
+        String web = cn ? "https://qoder.cn" : "https://qoder.com";
+        String api = cn ? "https://openapi.qoder.com.cn" : "https://openapi.qoder.sh";
+
         String token = c.find("token", "access_token", "Authorization");
         if (token.length() == 0) {
             token = c.anyToken();
@@ -161,7 +212,7 @@ public final class Api {
         }
 
         // 网页版走同源 Cookie 鉴权；桌面端接口走 openapi + Bearer。两个都试。
-        String[] hosts = {"https://qoder.com", "https://openapi.qoder.com.cn"};
+        String[] hosts = {web, api};
         Http.R r = null;
         JSONObject j = null;
         String base = "";
@@ -169,8 +220,8 @@ public final class Api {
             Map<String, String> h = Http.head();
             h.put("Cosy-ClientType", "10");
             h.put("Cosy-Version", "0.3.4");
-            h.put("Origin", "https://qoder.com");
-            h.put("Referer", "https://qoder.com/");
+            h.put("Origin", web);
+            h.put("Referer", web + "/");
             if (i == 1 && token.length() > 0) {
                 h.put("Authorization", "Bearer " + token);
             }
@@ -188,7 +239,9 @@ public final class Api {
         }
         if (j == null) {
             if (r != null && (r.code == 401 || r.code == 403)) {
-                return login(Lang.s("Qoder 登录已失效，请回登录页重新登录并保存"));
+                return login(Lang.s(cn
+                        ? "Qoder CN 登录已失效，请回登录页重新登录并保存"
+                        : "Qoder Global 登录已失效，请回登录页重新登录并保存"));
             }
             return fail(Lang.f("接口返回异常（HTTP %s）", r == null ? "-" : r.code));
         }
@@ -218,13 +271,15 @@ public final class Api {
                     Map<String, String> h = Http.head();
                     h.put("Cosy-ClientType", "10");
                     h.put("Cosy-Version", "0.3.4");
-                    h.put("Origin", "https://qoder.com");
-                    h.put("Referer", "https://qoder.com/");
-                    if ("https://openapi.qoder.com.cn".equals(base) && token.length() > 0) {
+                    h.put("Origin", web);
+                    h.put("Referer", web + "/");
+                    if (api.equals(base) && token.length() > 0) {
                         h.put("Authorization", "Bearer " + token);
                     }
+                    // 国内版沿用空 body，国际版要 JSON body（最小头 + 空 body 会回 409）
                     Http.R rc = Http.req(base + "/sash/api/v1/me/campaigns/"
-                            + o.optString("campaignId") + "/claim", "POST", c.cookie, h, "");
+                            + o.optString("campaignId") + "/claim", "POST", c.cookie, h,
+                            cn ? "" : "{}");
                     JSONObject jc = rc.json();
                     if (jc != null && "CLAIMED".equals(jc.optString("status"))) {
                         JSONObject b = jc.optJSONObject("benefit");
@@ -238,6 +293,12 @@ public final class Api {
                         return amt > 0
                                 ? ok(Lang.f("签到成功，到账 %d Credits", amt), amt)
                                 : ok(Lang.s("签到成功"));
+                    }
+                    if (jc != null && "BLOCKED".equals(jc.optString("status"))) {
+                        return fail(Lang.s("同一设备今天已有其他账号领取过，这个号今天领不到了"));
+                    }
+                    if (rc.code == 403 || rc.code == 404) {
+                        return fail(Lang.s("这个账号没有领取资格（Qoder 签到仅限会员）"));
                     }
                 }
             }
@@ -601,7 +662,7 @@ public final class Api {
                     p.name = "";
                 }
                 workbuddyBalance(s, c, p);
-            } else if ("qoder".equals(s.id)) {
+            } else if ("qoder".equals(s.id) || "qoder-cn".equals(s.id)) {
                 qoderProfile(s, c, p);
             } else if ("minimax".equals(s.id)) {
                 String nick = mmNick(c);
@@ -809,6 +870,8 @@ public final class Api {
     }
 
     private static void qoderProfile(Service s, Cred c, Profile p) {
+        boolean cn = "qoder-cn".equals(s.id);
+        String web = cn ? "https://qoder.cn" : "https://qoder.com";
         String token = c.find("token", "access_token", "Authorization");
         if (token.length() == 0) {
             token = c.anyToken();
@@ -822,12 +885,12 @@ public final class Api {
             Map<String, String> h = Http.head();
             h.put("Cosy-ClientType", "10");
             h.put("Cosy-Version", "0.3.4");
-            h.put("Origin", "https://qoder.com");
-            h.put("Referer", "https://qoder.com/");
+            h.put("Origin", web);
+            h.put("Referer", web + "/");
             if (token.length() > 0) {
                 h.put("Authorization", "Bearer " + token);
             }
-            Http.R r = Http.req("https://qoder.com" + path, "GET", c.cookie, h, null);
+            Http.R r = Http.req(web + path, "GET", c.cookie, h, null);
             JSONObject j = r.json();
             if (r.code != 200 || j == null) {
                 if (r.code == 401 || r.code == 403 || r.code == 404) {

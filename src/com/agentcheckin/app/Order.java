@@ -23,7 +23,8 @@ public final class Order {
     public static final int NAME = 4;
 
     /** 平台在列表里的固定先后，用于「按平台归组」。 */
-    private static final String[] PLATFORMS = {"workbuddy", "trae", "qoder", "minimax"};
+    private static final String[] PLATFORMS = {
+            "workbuddy", "trae", "minimax", "qoder", "qoder-cn"};
 
     private Order() {
     }

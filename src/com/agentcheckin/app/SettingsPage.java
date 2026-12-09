@@ -123,6 +123,11 @@ public class SettingsPage {
         LinearLayout about = Ui.column(act);
         about.addView(gitRow());
         about.addView(Widgets.divider(act, t));
+        about.addView(Widgets.listItem(act, t, R.drawable.ic_github,
+                Lang.s("没有想要的平台？告诉我"),
+                Lang.s("在 GitHub Issues 里提一个需求"), chevron(),
+                v -> openUrl(Update.ISSUES_URL)));
+        about.addView(Widgets.divider(act, t));
         about.addView(Widgets.listItem(act, t, R.drawable.ic_info, Lang.s("关于 Agent 签到"),
                 Lang.f("v%s · 纯本地 · 无第三方库", MainActivity.VERSION), chevron(), v -> showAbout()));
         about.addView(Widgets.divider(act, t));

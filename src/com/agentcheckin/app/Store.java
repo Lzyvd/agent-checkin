@@ -63,7 +63,7 @@ public final class Store {
      * 平台下线后（千问办公、豆包工作）对应条目和本地凭据一并清掉。
      */
     private static List<Service> migrate(Context c, List<Service> list) {
-        List<Service> defs = Repo.defaults();
+        List<Service> defs = Repo.all();
         List<Service> keep = new ArrayList<>();
         List<String> dropped = new ArrayList<>();
         boolean changed = false;
@@ -175,7 +175,7 @@ public final class Store {
      */
     public static Service addAccount(Context c, String platformId) {
         Service base = null;
-        for (Service d : Repo.defaults()) {
+        for (Service d : Repo.all()) {
             if (d.id.equals(platformId)) {
                 base = d;
                 break;

@@ -7,6 +7,8 @@ public final class Update {
 
     public static final String REPO = "Lzyvd/agent-checkin";
     public static final String REPO_URL = "https://github.com/" + REPO;
+    /** 需求与反馈入口。 */
+    public static final String ISSUES_URL = REPO_URL + "/issues/new";
     public static final String API =
             "https://api.github.com/repos/" + REPO + "/releases/latest";
 

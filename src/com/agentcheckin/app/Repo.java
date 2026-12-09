@@ -251,7 +251,7 @@ public final class Repo {
         if ("trae".equals(id)) {
             return R.drawable.ic_trae;
         }
-        if ("qoder".equals(id)) {
+        if ("qoder".equals(id) || "qoder-cn".equals(id)) {
             return R.drawable.ic_qoder;
         }
         if ("minimax".equals(id)) {
@@ -268,8 +268,8 @@ public final class Repo {
         if ("trae".equals(id)) {
             return Lang.s("每日 100 积分，月底清零");
         }
-        if ("qoder".equals(id)) {
-            return Lang.s("每日 100 Credits");
+        if ("qoder".equals(id) || "qoder-cn".equals(id)) {
+            return Lang.s("每日 100 Credits（仅会员）");
         }
         if ("minimax".equals(id)) {
             return Lang.s("每日 400 积分，第 4/7 天 1000");
@@ -295,18 +295,41 @@ public final class Repo {
                 "https://www.trae.cn/", "https://www.trae.cn/",
                 "https://api.trae.cn", "api", ""));
 
-        // Qoder：接口直连（openapi.qoder.com.cn）
-        l.add(new Service(
-                "qoder", "Qoder", "QD", "额度", 0xFF6366F1,
-                "https://qoder.com/", "https://qoder.com/",
-                "https://qoder.com", "api", ""));
-
         // MiniMax Code：接口直连（agent.minimax.cn，MD5 签名）
         l.add(new Service(
                 "minimax", "MiniMax Code", "MM", "额度", 0xFFF05A28,
                 "https://agent.minimax.cn/", "https://agent.minimax.cn/",
                 "https://agent.minimax.cn", "api", ""));
 
+        return l;
+    }
+
+    /**
+     * 默认不出现在「增加账户」里的平台。
+     *
+     * Qoder 从 2026-11-19 起只对 Pro 试用与个人订阅用户开放每日签到，
+     * 免费账号没有入口，所以不摆在外面，需要用户自己从「更多平台」里加，并先看警告。
+     * 国际版与国内版是两套完全独立的账号体系与接口域名，这里分开成两个平台。
+     */
+    public static List<Service> hidden() {
+        List<Service> l = new ArrayList<>();
+        // 国际版：网页与接口都在 qoder.com / openapi.qoder.sh
+        l.add(new Service(
+                "qoder", "Qoder Global", "QG", "额度", 0xFF6366F1,
+                "https://qoder.com/", "https://qoder.com/",
+                "https://openapi.qoder.sh", "api", ""));
+        // 国内版：qoder.cn（qoder.com.cn 是同一站点）/ openapi.qoder.com.cn
+        l.add(new Service(
+                "qoder-cn", "Qoder CN", "QC", "额度", 0xFF1677FF,
+                "https://qoder.cn/", "https://qoder.cn/",
+                "https://openapi.qoder.com.cn", "api", ""));
+        return l;
+    }
+
+    /** 全部内置平台（含默认隐藏的），用于识别存档、迁移与添加账号。 */
+    public static List<Service> all() {
+        List<Service> l = new ArrayList<>(defaults());
+        l.addAll(hidden());
         return l;
     }
 }
