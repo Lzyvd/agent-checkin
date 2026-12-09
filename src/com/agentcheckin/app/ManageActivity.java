@@ -75,7 +75,7 @@ public class ManageActivity extends Activity {
         LinearLayout body = Ui.column(this);
         Ui.pad(body, 16, 8, 16, 24);
 
-        TextView hint = Ui.text(this, Lang.s("长按首页卡片也能到这里。删除账号会一并清除它的登录状态，签到记录保留。"),
+        TextView hint = Ui.text(this, Lang.s("点账号打开它的登录页，会自动恢复这个账号自己的登录状态。删除会一并清除登录状态，签到记录保留。"),
                 11.5f, t.onSurfaceVariant, false);
         hint.setLineSpacing(Ui.dp(3), 1f);
         hint.setPadding(Ui.dp(4), 0, Ui.dp(4), Ui.dp(12));
@@ -87,7 +87,10 @@ public class ManageActivity extends Activity {
         body.addView(list, Ui.match());
 
         TextView add = Widgets.button(this, t, Lang.s("增加账户"), Widgets.FILLED, true,
-                v -> Accounts.addDialog(this, t, this::render));
+                v -> Accounts.addDialog(this, t, s -> {
+                    render();
+                    open(s, true);
+                }));
         android.graphics.drawable.Drawable plus = getResources().getDrawable(R.drawable.ic_add, getTheme());
         plus.setTint(t.onPrimary);
         plus.setBounds(0, 0, Ui.dp(18), Ui.dp(18));
@@ -169,7 +172,29 @@ public class ManageActivity extends Activity {
         // 删除：先弹确认，避免误触
         box.addView(Widgets.iconButton(this, t, R.drawable.ic_delete, t.error,
                 Lang.s("删除"), v -> confirmDelete(s)));
+
+        // 点整行：打开这个账号的登录页，会按它自己的 Cookie / 存储恢复登录态
+        box.setBackground(Ui.ripple(Ui.round(0x00000000, 0), Ui.alpha(t.onSurface, 0.08f)));
+        box.setOnClickListener(v -> open(s, false));
         return box;
+    }
+
+    private static final int REQ_WEB = 2001;
+
+    /** 打开账号的登录页：fresh 为 true 时是干净的新会话。 */
+    private void open(Service s, boolean fresh) {
+        Intent it = new Intent(this, CheckinWebActivity.class);
+        it.putExtra(CheckinWebActivity.EXTRA_ID, s.key());
+        it.putExtra(CheckinWebActivity.EXTRA_FRESH, fresh);
+        startActivityForResult(it, REQ_WEB);
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQ_WEB) {
+            render();
+        }
     }
 
     private void confirmDelete(final Service s) {

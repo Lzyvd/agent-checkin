@@ -21,7 +21,7 @@ import java.util.List;
 /** 单 Activity + 四个页面（首页 / 日历 / 记录 / 设置），底部 MD3 导航栏。 */
 public class MainActivity extends Activity implements HomePage.Callback, SettingsPage.Callback {
 
-    public static final String VERSION = "1.7.0";
+    public static final String VERSION = "1.8.0";
     private static final int REQ_WEB = 1001;
     private static final int REQ_MANAGE = 1002;
     private static final int TABS = 4;
@@ -281,17 +281,29 @@ public class MainActivity extends Activity implements HomePage.Callback, Setting
 
     @Override
     public void login(Service s) {
+        login(s, false);
+    }
+
+    /**
+     * 打开登录页。
+     * fresh 为 true 时是新建账号：先清空浏览器会话，开一个未登录的干净页面；
+     * 否则按这个账号存下的 Cookie / 页面存储把登录状态恢复出来。
+     */
+    private void login(Service s, boolean fresh) {
         Intent it = new Intent(this, CheckinWebActivity.class);
         it.putExtra(CheckinWebActivity.EXTRA_ID, s.key());
+        it.putExtra(CheckinWebActivity.EXTRA_FRESH, fresh);
         startActivityForResult(it, REQ_WEB);
     }
 
     @Override
     public void addAccount() {
-        Accounts.addDialog(this, t, () -> {
+        Accounts.addDialog(this, t, s -> {
             if (home != null) {
                 home.reloadBottom();
             }
+            // 直接把这个新账号的空白登录页打开，省得用户再点一次
+            login(s, true);
         });
     }
 

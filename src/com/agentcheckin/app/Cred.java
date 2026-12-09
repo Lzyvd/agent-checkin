@@ -5,7 +5,13 @@ import org.json.JSONObject;
 /** 一次登录态快照：Cookie 全量 + 页面里的 localStorage/sessionStorage 键值。只存本机。 */
 public class Cred {
 
+    /**
+     * 合并后的一串 Cookie，只用于展示与老存档兼容。
+     * 真正回填用的是下面的 jar：按域名分开存，才能把 Cookie 写到正确的域上。
+     */
     public String cookie = "";
+    /** Cookie 快照：[{"u":"https://a.com/","c":"k=v; k2=v2"}]，一个账号一份。 */
+    public org.json.JSONArray jar = new org.json.JSONArray();
     public String account = "";
     public long ts = 0L;
     public JSONObject kv = new JSONObject();
@@ -303,6 +309,9 @@ public class Cred {
         try {
             o.put("cookie", cookie);
             o.put("account", account);
+            if (jar != null && jar.length() > 0) {
+                o.put("jar", jar);
+            }
             o.put("ts", ts);
             o.put("kv", kv);
         } catch (Exception ignored) {
@@ -318,6 +327,10 @@ public class Cred {
         try {
             JSONObject o = new JSONObject(raw);
             c.cookie = o.optString("cookie", "");
+            org.json.JSONArray jar = o.optJSONArray("jar");
+            if (jar != null) {
+                c.jar = jar;
+            }
             c.account = o.optString("account", "");
             c.ts = o.optLong("ts", 0L);
             JSONObject kv = o.optJSONObject("kv");

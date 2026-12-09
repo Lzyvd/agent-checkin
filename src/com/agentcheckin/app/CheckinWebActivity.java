@@ -20,10 +20,15 @@ import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.TextView;
 
+import org.json.JSONArray;
 import org.json.JSONObject;
 import org.json.JSONTokener;
 
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
+import java.util.List;
 
 /** 登录页：用户自己登录一次，App 只读取 WebView 里的 Cookie / 页面存储，不发往任何第三方。 */
 public class CheckinWebActivity extends Activity {
@@ -31,6 +36,8 @@ public class CheckinWebActivity extends Activity {
     public static final String EXTRA_ID = "id";
     public static final String EXTRA_AUTO = "auto";
     public static final String EXTRA_SAVED = "saved";
+    /** true 表示「新建账号」：开一个完全干净的、未登录的页面。 */
+    public static final String EXTRA_FRESH = "fresh";
 
     private Theme t;
     private Service s;
@@ -42,11 +49,19 @@ public class CheckinWebActivity extends Activity {
     private boolean saved;
     private boolean autoCaptured;
     private boolean pendingWebCheck;
+    /** 这个页面是否从零开始（新建账号，或本来就没存过登录状态）。 */
+    private boolean fresh;
+    /** 用户是不是点了「增加账户」进来的。 */
+    private boolean requestedFresh;
+    /** 存储快照是否已经写回页面；只做一次，避免 reload 死循环。 */
+    private boolean restored;
     /** MiniMax 页面会自动轮询登录令牌，命中后自动保存并签到。 */
     private int mmTries;
     private final Handler h = new Handler(Looper.getMainLooper());
     /** 用同一个 Runnable 实例，才能被 removeCallbacks 真正取消。 */
     private final Runnable mmProbe = this::probeMm;
+    /** 打开时读到的旧凭据，用来回填 Cookie 与页面存储。 */
+    private Cred snap = new Cred();
 
     @Override
     protected void onCreate(Bundle b) {
@@ -73,15 +88,11 @@ public class CheckinWebActivity extends Activity {
         getWindow().getDecorView().setSystemUiVisibility(flags);
 
         buildUi();
-        web.loadUrl(s.loginUrl);
-        Cred old = Store.cred(this, s.key());
-        if (old.valid()) {
-            tip.setText(Lang.f("已保存过登录状态（%s）。重新登录后点「保存登录状态」即可覆盖。",
-                    Store.prettyTime(old.ts)));
-        } else if (s.inst > 0) {
-            // 同一平台的第二个账号共用浏览器存储，必须真的登进去再保存
-            tip.setText(Lang.s("这是新增的账号，请先登录该账号再保存。"));
-        }
+        snap = Store.cred(this, s.key());
+        requestedFresh = getIntent().getBooleanExtra(EXTRA_FRESH, false);
+        // 没有存过登录状态时，一律当新账号处理：先清干净，免得把上一个号的号带进来
+        fresh = requestedFresh || !snap.valid();
+        startSession();
     }
 
     private void buildUi() {
@@ -167,6 +178,11 @@ public class CheckinWebActivity extends Activity {
             public void onPageFinished(WebView view, String url) {
                 super.onPageFinished(view, url);
                 bar.setVisibility(View.INVISIBLE);
+                if (!restored && Sessions.sameSite(url, s.loginUrl)) {
+                    // 页面已经把 JS 跑起来了，这里把保存过的 localStorage 写回去再刷一次
+                    restored = true;
+                    applyStorage();
+                }
                 if (pendingWebCheck) {
                     pendingWebCheck = false;
                     h.postDelayed(CheckinWebActivity.this::doWebCheck, 900);
@@ -201,6 +217,80 @@ public class CheckinWebActivity extends Activity {
         setContentView(root);
     }
 
+    /**
+     * 打开这个账号的会话：先把 WebView 的 Cookie 全部清掉，再按需回填这个账号的快照。
+     *
+     * 这样做的好处：每个账号的 Cookie 都是自己的，互不覆盖；
+     * 新建账号时清完就是干净的未登录页面，不会把上一个号带进去。
+     */
+    private void startSession() {
+        busy = true;
+        if (saveBtn != null) {
+            saveBtn.setAlpha(0.6f);
+        }
+        tip.setText(fresh ? Lang.s("正在打开一个未登录的页面…")
+                : Lang.s("正在恢复这个账号的登录状态…"));
+
+        CookieManager.getInstance().setAcceptThirdPartyCookies(web, true);
+        // 清空是异步的，必须等回调，否则回填的 Cookie 会被随后的清理一起抹掉
+        CookieJar.clear(() -> runOnUiThread(() -> {
+            if (isFinishing() || isDestroyed()) {
+                return;
+            }
+            if (!fresh) {
+                CookieJar.fill(snap, sessionUrls());
+            }
+            CookieJar.flush();
+            busy = false;
+            if (saveBtn != null) {
+                saveBtn.setAlpha(1f);
+            }
+            // setCookie 是异步写库的，稍等一下再发第一次请求，免得开头几个请求不带 Cookie
+            h.postDelayed(() -> {
+                if (!isFinishing() && !isDestroyed() && web != null) {
+                    web.loadUrl(s.loginUrl);
+                }
+            }, 80);
+            if (fresh) {
+                tip.setText(requestedFresh
+                        ? Lang.s("这是新的空白页面，登录好这个账号再点「保存」。")
+                        : Lang.s("还没有保存过登录状态，请在页面里登录。"));
+            } else {
+                tip.setText(Lang.f("已载入这个账号的登录状态（%s），可直接保存或更换。",
+                        Store.prettyTime(snap.ts)));
+            }
+        }));
+    }
+
+    /**
+     * 把页面存储写回 WebView。
+     * 页面本身已经跑过一遍 JS，所以写完要刷一次，让它带着登录态重新初始化。
+     */
+    private void applyStorage() {
+        final String js = Sessions.restoreJs(snap, fresh);
+        try {
+            web.evaluateJavascript(js, v -> {
+                if (!fresh && !busy && tip != null && !saved) {
+                    tip.setText(Lang.s("登录状态已载入，可直接签到或更换账号。"));
+                }
+            });
+        } catch (Exception ignored) {
+        }
+    }
+
+    /** 把当前 WebView 的 Cookie 按域名快照下来，一个账号存一份。 */
+    private JSONArray snapshotJar() {
+        return CookieJar.snapshot(sessionUrls());
+    }
+
+    /**
+     * 需要取 / 回填 Cookie 的地址：登录页、签到页、接口域名，
+     * 再加上主域与常见子域（SSO 一般挂在 account. 或 www. 上）。
+     */
+    private List<String> sessionUrls() {
+        return Sessions.urls(s.loginUrl, s.checkinUrl, s.apiHost);
+    }
+
     private void save() {
         if (busy) {
             return;
@@ -216,6 +306,7 @@ public class CheckinWebActivity extends Activity {
             String hk = o == null ? "" : o.optString("hk", "");
             Cred c = new Cred();
             c.cookie = cookiesFor(s.loginUrl, s.apiHost);
+            c.jar = snapshotJar();
             c.ts = System.currentTimeMillis();
             if (kv != null) {
                 c.kv = kv;
@@ -337,6 +428,7 @@ public class CheckinWebActivity extends Activity {
         busy = true;
         Cred c = new Cred();
         c.cookie = cookiesFor(s.loginUrl, s.apiHost);
+        c.jar = snapshotJar();
         c.ts = System.currentTimeMillis();
         mergeMinimax(c, m);
         String name = m.optString("name", "").trim();
@@ -482,46 +574,100 @@ public class CheckinWebActivity extends Activity {
     }
 
     private void showMenu() {
-        String[] items = {Lang.s("重新加载页面"), Lang.s("清除这个平台的登录状态"),
-                Lang.s("清除全部登录状态")};
-        int[] icons = {R.drawable.ic_refresh, R.drawable.ic_cookie, R.drawable.ic_delete};
+        String[] items = {Lang.s("查看登录状态"), Lang.s("重新载入这个账号的登录状态"),
+                Lang.s("重新加载页面"), Lang.s("清除这个账号的登录状态")};
+        int[] icons = {R.drawable.ic_cookie, R.drawable.ic_shield, R.drawable.ic_refresh,
+                R.drawable.ic_delete};
         Sheets.sheet(this, t, s.name, items, icons, i -> {
             if (i == 0) {
-                web.reload();
+                showSession();
             } else if (i == 1) {
-                Sheets.alert(this, t, Lang.s("清除登录状态？"),
-                        Lang.s("会删除已保存的 Cookie 快照，下次需要重新登录。"),
+                // 页面被登出或跳到别处时，重新按快照铺一遍
+                restored = false;
+                startSession();
+            } else if (i == 2) {
+                web.reload();
+            } else {
+                Sheets.alert(this, t, Lang.s("清除这个账号的登录状态？"),
+                        Lang.s("会删除已保存的 Cookie 与页面存储，下次需要重新登录。"),
                         Lang.s("清除"), () -> {
                             Store.clearCred(this, s.key());
+                            snap = new Cred();
                             s.lastStatus = Service.ST_NONE;
                             s.lastTime = 0L;
                             Store.updateService(this, s);
-                            tip.setText(Lang.s("已清除该平台的登录状态"));
-                        }, Lang.s("取消"), null);
-            } else {
-                Sheets.alert(this, t, Lang.s("清除全部登录状态？"),
-                        Lang.s("所有平台都需要重新登录一次。"),
-                        Lang.s("清除"), () -> {
-                            Store.clearAllCred(this);
-                            CookieManager cm = CookieManager.getInstance();
-                            cm.removeAllCookies(null);
-                            cm.flush();
-                            tip.setText(Lang.s("已清除全部登录状态"));
+                            tip.setText(Lang.s("已清除这个账号的登录状态"));
                         }, Lang.s("取消"), null);
             }
         });
     }
 
+    /** 展示这个账号存下来的 Cookie，可复制（方便核对是不是同一个号）。 */
+    private void showSession() {
+        Cred c = Store.cred(this, s.key());
+        LinearLayout box = Ui.column(this);
+
+        box.addView(Ui.text(this, Lang.s("Cookie 与页面存储"), 16, t.onSurface, true));
+        TextView meta = Ui.text(this, Lang.f("保存于 %s", Store.prettyTime(c.ts)),
+                11.5f, t.onSurfaceVariant, false);
+        meta.setPadding(0, Ui.dp(4), 0, Ui.dp(10));
+        box.addView(meta);
+
+        final StringBuilder raw = new StringBuilder();
+        if (c.jar != null && c.jar.length() > 0) {
+            for (int i = 0; i < c.jar.length(); i++) {
+                JSONObject o = c.jar.optJSONObject(i);
+                if (o == null) {
+                    continue;
+                }
+                raw.append(o.optString("u", "")).append('\n')
+                        .append(o.optString("c", "")).append("\n\n");
+            }
+        } else if (c.cookie.length() > 0) {
+            raw.append(c.cookie);
+        }
+        if (raw.length() == 0) {
+            raw.append(Lang.s("这个账号还没有保存 Cookie。"));
+        }
+
+        TextView tv = Ui.text(this, raw.toString().trim(), 11, t.onSurfaceVariant, false);
+        tv.setTypeface(android.graphics.Typeface.MONOSPACE);
+        tv.setTextIsSelectable(true);
+        tv.setLineSpacing(Ui.dp(3), 1f);
+        tv.setMaxLines(14);
+        tv.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        tv.setPadding(Ui.dp(12), Ui.dp(12), Ui.dp(12), Ui.dp(12));
+        tv.setBackground(Ui.round(t.sContainer, 14));
+        box.addView(tv, Ui.match());
+
+        int ls = 0;
+        java.util.Iterator<String> it = c.kv.keys();
+        while (it.hasNext()) {
+            if (it.next().startsWith("L:")) {
+                ls++;
+            }
+        }
+        TextView note = Ui.text(this, Lang.f("页面存储 %d 项 · 签到只在本机读取，不会上传", ls),
+                11, t.onSurfaceVariant, false);
+        note.setPadding(0, Ui.dp(10), 0, 0);
+        box.addView(note);
+
+        LinearLayout bar = Ui.row(this);
+        bar.setGravity(android.view.Gravity.END);
+        bar.setPadding(0, Ui.dp(12), 0, 0);
+        bar.addView(Widgets.button(this, t, Lang.s("复制"), Widgets.TONAL, true, v -> {
+            android.content.ClipboardManager cm = (android.content.ClipboardManager)
+                    getSystemService(CLIPBOARD_SERVICE);
+            cm.setPrimaryClip(android.content.ClipData.newPlainText("cookie", raw.toString().trim()));
+            tip.setText(Lang.s("已复制到剪贴板"));
+        }));
+        box.addView(bar);
+
+        Sheets.panel(this, t, box);
+    }
+
     private static String hostOf(String url) {
-        if (url == null) {
-            return "";
-        }
-        try {
-            String h = Uri.parse(url).getHost();
-            return h == null ? "" : h;
-        } catch (Exception e) {
-            return "";
-        }
+        return Sessions.host(url);
     }
 
     private void closePage() {

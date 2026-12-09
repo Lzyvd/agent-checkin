@@ -201,17 +201,14 @@ public class CheckinEngine {
     // ---------- WorkBuddy：页面内签到 ----------
 
     private void webPage(final Service s) {
-        h.postDelayed(() -> {
-            if (current != s) {
-                return;
-            }
+        h.postDelayed(() -> withSession(s, () -> {
             try {
                 web.stopLoading();
                 web.loadUrl("https://www.workbuddy.cn/");
             } catch (Exception e) {
                 deliver(Service.ST_FAIL, Lang.s("页面打不开"), 0);
             }
-        }, 120);
+        }), 120);
         h.postDelayed(() -> {
             if (current == s) {
                 deliver(Service.ST_FAIL, Lang.s("页面加载超时，请检查网络"), 0);
@@ -244,6 +241,30 @@ public class CheckinEngine {
         });
     }
 
+    /**
+     * 在加载页面前把这个账号的 Cookie 铺好。
+     *
+     * 每个账号的 Cookie 是分开存的，而 WebView 里只有一份；
+     * 上一步可能刚清过会话，不铺回去就会以未登录状态打开。
+     */
+    private void withSession(final Service s, final Runnable then) {
+        if (current != s) {
+            return;
+        }
+        final Cred c = Store.cred(act, s.key());
+        final java.util.List<String> urls = Sessions.urls(s.loginUrl, s.checkinUrl, s.apiHost);
+        // 清空的回调不一定在主线程，统一转回来再动 WebView
+        CookieJar.clear(() -> h.post(() -> {
+            if (current != s) {
+                return;
+            }
+            CookieJar.fill(c, urls);
+            CookieJar.flush();
+            // setCookie 是异步写库的，稍等一下再发请求
+            h.postDelayed(then, 80);
+        }));
+    }
+
     // ---------- 访问型平台 ----------
 
     private void visit(Service s) {
@@ -251,17 +272,14 @@ public class CheckinEngine {
             deliver(Service.ST_FAIL, Lang.s("没有配置页面地址"), 0);
             return;
         }
-        h.postDelayed(() -> {
-            if (current != s) {
-                return;
-            }
+        h.postDelayed(() -> withSession(s, () -> {
             try {
                 web.stopLoading();
                 web.loadUrl(s.checkinUrl);
             } catch (Exception e) {
                 deliver(Service.ST_FAIL, Lang.s("页面打不开"), 0);
             }
-        }, 120);
+        }), 120);
         h.postDelayed(() -> {
             if (current == s) {
                 verifyVisit();
