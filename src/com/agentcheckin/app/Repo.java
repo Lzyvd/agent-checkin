@@ -117,7 +117,7 @@ public final class Repo {
      * 直接用固定键名读，避免「按包含 token 匹配」误取到别的键。
      */
     public static final String MM_CRED_JS =
-            "(function(){try{\nvar o={token:'',uid:'',ticket:'',name:'',href:location.href};\n"
+            "(function(){try{\nvar o={token:'',token2:'',uid:'',ticket:'',name:'',href:location.href};\n"
                     + "function clean(v){v=v==null?'':(''+v).trim();\nif(v.length>32)v=v.substring(0,32);\n"
                     + "if(v.indexOf('@')>0||/^1[0-9]{10}$/.test(v))return '';\n"
                     + "if(/^(null|undefined|true|false)$/i.test(v))return '';\nif(v.charAt(0)==='{'||v.charAt(0)==='[')return '';\n"
@@ -128,7 +128,8 @@ public final class Repo {
                     + "try{o.token=tok(localStorage.getItem('_token'));}catch(e){}\nvar u=null;\n"
                     + "try{u=JSON.parse(localStorage.getItem('user_detail_agent')||'null');}catch(e){}\nif(u&&typeof u==='object'){\n"
                     + "o.uid=''+(u.realUserID||u.real_user_id||u.user_id||u.uid||'');\no.ticket=u.op_ticket?(''+u.op_ticket):'';\n"
-                    + "o.name=clean(u.nickname||u.name||u.userName||u.nick_name||'');\nif(!o.token)o.token=tok(u.token);}\n"
+                    + "o.name=clean(u.nickname||u.name||u.userName||u.nick_name||'');\n"
+                    + "var ut=tok(u.token);\nif(ut&&ut!==o.token){if(!o.token){o.token=ut;}else{o.token2=ut;}}}\n"
                     + "if(!o.token){try{var m=(' '+document.cookie).match(/[; ]_token=([^;]+)/);\n"
                     + "if(m)o.token=tok(decodeURIComponent(m[1]));}catch(e){}}\n"
                     + "if(!o.token){try{for(var i=0;i<localStorage.length;i++){\n"

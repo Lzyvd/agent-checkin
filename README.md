@@ -2,9 +2,9 @@
 
 把各家 Agent 平台的「每日签到」收进一个 App：**用系统 WebView 登录一次并保存登录态，之后点「签到」直接调用平台官方接口领额度**——不用你去找签到页，也不用你抓包。
 
-`Android 8.0+` · `171 KB` · `Material Design 3` · `三语` · `GPL-3.0`
+`Android 8.0+` · `175 KB` · `Material Design 3` · `三语` · `GPL-3.0`
 
-- **包名**：`com.agentcheckin.app` ｜ **版本**：1.10.0 (11)
+- **包名**：`com.agentcheckin.app` ｜ **版本**：1.11.0 (12)
 - **支持系统**：Android 8.0 及以上（minSdk 26，targetSdk 34）
 - **依赖**：零第三方库，不接任何服务端
 
@@ -12,15 +12,15 @@
 
 ## 一、安装
 
-1. 下载 `Agent-Checkin-1.10.0.apk` 并传到手机。
+1. 下载 `Agent-Checkin-1.11.0.apk` 并传到手机。
 2. 在文件管理器里点开安装，按提示允许「安装未知应用」。
 3. 或使用 adb：
 
 ```bash
-adb install -r Agent-Checkin-1.10.0.apk
+adb install -r Agent-Checkin-1.11.0.apk
 ```
 
-> 安装包使用本地自签名证书（`CN=Agent Checkin`），非应用商店上架包，安装时出现「未知来源」提示属正常。签名与 1.9.0 一致，可直接覆盖安装，账号与登录态都不丢。
+> 安装包使用本地自签名证书（`CN=Agent Checkin`），非应用商店上架包，安装时出现「未知来源」提示属正常。签名与 1.10.0 一致，可直接覆盖安装，账号与登录态都不丢。
 
 ---
 
@@ -63,6 +63,19 @@ Qoder 从 **2026 年 11 月 19 日 10:00** 起调整了活动规则：每日 100
 3. 弹出警告，说明只有会员能签、且这个入口没有经过完整测试，确认后才添加。
 
 国际版与国内版是两套完全独立的账号体系：域名、Cookie、令牌、接口基址都不通用（`openapi.qoder.sh` / `openapi.qoder.com.cn`），不能拿一个号去试另一个版本。**免费账号即使登录成功，也只会看到「当前没有可领取的活动」，这是平台侧的限制，不是 App 的 bug。**
+
+### Trae 设备号怎么取
+
+Trae 的每日领取在服务端多了一道设备校验：`status` 只认令牌，`claim` 还要求 `x-device-id` 是客户端在 aha 注册服务登记过的纯数字 ID。没有这个号，查询正常、领取必定 `9074 当前参与用户太多`。
+
+取法（任选其一，取到的是同一串 12~20 位数字）：
+
+1. **Windows**：`%APPDATA%\Trae CN\User\globalStorage\storage.json`，找 `iCubeAuthInfo://icube-dc:` 开头的键，冒号后那串数字就是。
+2. **macOS**：`~/Library/Application Support/Trae CN/ahanet/tt_net_config.config`，搜索 `device_id&#*`，后面的数字就是。
+
+拿到后：首页长按卡片 → 账户管理页 → 该 Trae 账号行尾的盾牌图标 → 填入保存。之后领取就不再被 9074 挡。
+
+> 一个设备号一天只能签一个账号。没填也能用，只是会被当成「陌生设备」而拿到 9074；这种情况 App 会自动退避重试两次。
 
 ### 多个账号
 
@@ -107,7 +120,7 @@ WebView 的 Cookie 和 localStorage 是全局一份的，多个账号想共存�
 | 平台 | 签到接口 | 方式 | 每日额度 |
 |---|---|---|---|
 | **WorkBuddy** | `POST www.workbuddy.cn/billing/meter/checkin-status`<br>`POST …/billing/meter/daily-checkin` | 页面内执行（Bearer 令牌由页面提供） | 100 积分，连签 7 天共 1000 |
-| **Trae** | `POST api.trae.cn/trae/api/v2/ug/checkin_credits/status`<br>`POST …/claim` | 接口直连（`Authorization: Cloud-IDE-JWT` + `x-device-id`） | 100 积分 |
+| **Trae** | `POST api.trae.cn/trae/api/v2/ug/checkin_credits/status`<br>`POST …/claim` | 接口直连（`Authorization: Cloud-IDE-JWT` + `x-device-id` / `x-device-brand` / `x-app-version` 等客户端头） | 100 积分 |
 | **Qoder Global**（默认隐藏） | `GET qoder.com/sash/api/v1/me/campaigns`<br>`POST …/campaigns/{id}/claim` | 接口直连（`Bearer` + `Cosy-ClientType: 10`，`openapi.qoder.sh` 兜底） | 100 Credits，**仅会员** |
 | **Qoder CN**（默认隐藏） | `GET qoder.cn/sash/api/v1/me/campaigns`<br>`POST …/campaigns/{id}/claim` | 接口直连（同源 Cookie / `Bearer`，`openapi.qoder.com.cn`） | 100 Credits，**仅会员** |
 | **MiniMax Code** | `GET agent.minimax.cn/minimax-cloud/api/v1/signin/status`<br>`POST …/signin/claim` | 接口直连（MD5 签名：`yy` / `x-signature`；令牌取页面 `_token`） | 400，第 4、7 天 1000 |
@@ -120,7 +133,8 @@ WebView 的 Cookie 和 localStorage 是全局一份的，多个账号想共存�
 
 - Trae：`status` 未授权时返回 `code: 1001`，`claim` 成功返回 `code: 0` + `data.credits`
 - Qoder：未授权返回 `401 TOKEN_INVALID`；`claim` 幂等，重复领返回 `replayed: true` 不重复发放；同一设备当天第二个号会返回 `BLOCKED`
-- Trae：`claim` 必须带 `x-device-id`，缺了会回 `9004 The submitted order parameters are incorrect`（1.10.0 已补）
+- Trae：`claim` 缺 `x-device-id` 回 `9004`；设备号不是客户端在 aha 注册过的纯数字 ID 则回 `9074 当前参与用户太多`（1.11.0 补全整套客户端头 + 退避重试 + 设备号设置）
+- MiniMax：令牌要放在 `token` 头（不是 `Authorization`），公共参数里 `timezone_offset` 的单位是**秒**（北京 28800）；只发 `Authorization` 会被当成未登录，表现为「刚登录完就失效」
 - WorkBuddy：`/billing/meter/*` 未授权一律返回 `401 {"error":"invalid_token"}`，说明鉴权在网关层、要求 `Authorization: Bearer`
 - MiniMax：未签名返回 `400 invalid signature`；`GET /signin/status` 无令牌一律 `401`，说明校验的是请求里的 `token` 参数（页面 `_token`），签名只依赖 `x-timestamp` + 固定盐值
 
@@ -152,7 +166,7 @@ WebView 的 Cookie 和 localStorage 是全局一份的，多个账号想共存�
 | **首页** | 今日进度卡（只统计**已登录**的账号，未登录不计入分母、不参与一键签到，避免「2 / 6」这种虚高）、平台卡片（官方图标 + 昵称 / 账号序号 + 余额 + 今日到账）、列表底部**「增加账户」**（含「更多平台」入口）、右下 Extended FAB；**长按任意卡片进入账户管理页** |
 | **日历** | 月历网格，周一起始；每个日期下方一排小圆点对应各平台当天结果（成功=主色、失败=红色、未跑=浅灰），签过的日子整格填充 primaryContainer，今天带描边。**长按或点击某天**弹出当日明细：每个平台的状态、到账积分、时间，以及当天合计 |
 | **记录** | 按天分组的时间线，状态色点区分成功 / 需登录 / 失败，右侧显示 `+100` 这类当次到账积分 |
-| **管理账户** | 列出所有账号（平台、账号序号、昵称、是否已登录），**点某一行打开该账号的登录页并恢复它自己的登录态**，也可页内继续增加；右上角「排序」支持手动上移 / 下移、按平台归组、未签到在前、已签到在前、按名称，顺序首页同步；删除会清除该账号的登录状态，签到记录保留 |
+| **管理账户** | 列出所有账号（平台、账号序号、昵称、是否已登录），**点某一行打开该账号的登录页并恢复它自己的登录态**，Trae 行尾多一个盾牌图标可设置设备号，也可页内继续增加；右上角「排序」支持手动上移 / 下移、按平台归组、未签到在前、已签到在前、按名称，顺序首页同步；删除会清除该账号的登录状态，签到记录保留 |
 | **设置** | 8 套配色（**每项后面附三个该方案的颜色小样**）、跟随系统 / 浅色 / 深色 / **纯黑（OLED）**、**界面动画开关**、**语言（简体 / 繁體 / English）**、签到间隔、打开时提示、清除登录状态、清空记录、GitHub 仓库 + 检查更新、**「没有想要的平台？告诉我」→ GitHub Issues**、关于 |
 
 MD3 规范落地：
@@ -200,7 +214,7 @@ git clone https://github.com/Lzyvd/agent-checkin.git
 cd agent-checkin
 export ANDROID_HOME=/path/to/android-sdk   # 需 build-tools;34.0.0、platforms;android-34
 ./build.sh
-# 产物：build/Agent-Checkin-1.10.0.apk
+# 产物：build/Agent-Checkin-1.11.0.apk
 ```
 
 首次构建会自动生成 `release.jks`（口令 `agentcheckin`），该文件已被 `.gitignore` 忽略，不会入库。
@@ -239,7 +253,8 @@ res/values-en, values-zh-rTW  桌面图标名
 - **MiniMax 只认页面令牌**：`_token` 存在时才可能签到成功。老版本按「键名包含 token」取值，会被 `token_plan_*` 这类键带偏，因此 1.6.0 改为按固定键名读取，并在保存时把结果写成 `mm_token` / `mm_uid` / `mm_ticket` / `mm_name`；保存时读不到令牌会直接提示，而不是记成「已登录」。
 - **WorkBuddy 签到是活动制**：按「期」进行，每期有截止日期，活动结束后接口会报错，届时需要等官方开下一期。
 - **Qoder 只对会员开放**：2026-11-19 起免费账号没有每日签到入口，接口也不返回可领取项。国际版（`openapi.qoder.sh`）在桌面端还带一套设备风控头（UMID），App 只能带网页登录得到的 Cookie / Bearer，**不保证每个会员号都能成功**；国内版沿用最小鉴权头，相对更稳。
-- **Trae 的 `x-device-id` 是派生值**：优先用页面里真实存过的设备号，取不到才按令牌算一个稳定的 16 位值。设备的 `did_checked_in` 可能因此显示为未签，但账号级的 `checked_in` 是准确的，签到本身不受影响。
+- **Trae 的领取要过设备校验**：服务端只认客户端在 aha 注册服务登记过的纯数字设备号，随便生成的号能查状态（`status` 不校验）但领取必定回 `9074`。所以账户管理页给 Trae 账号加了「设备号」入口：从装了客户端的电脑上取一次填进来即可，详见下方「Trae 设备号怎么取」。
+- **设备号一天只能签一个账号**：多个 Trae 账号各用各自的设备号，别共用一个。
 - **WorkBuddy 多账号要各登录一次**：每个新账号添加后会在空白页面里打开，登录并「保存」一次即可；之后签到由 App 自动铺快照，不再需要人工登录。切换账号时页面会整块换存储并刷新一次，多等 1~2 秒属正常。
 - **1.8.0 之前存的老账号建议重新登录一次**：旧版只存一串合并后的 Cookie，没有域名归属，无法安全地拆回各个域；新版首次打开会按未登录处理，重新保存后即恢复正常。
 - **接口会变**：平台改版后接口路径或字段可能调整，届时需要更新 `Api.java` / `Repo.java`，属于正常维护成本。

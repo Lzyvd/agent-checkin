@@ -376,6 +376,13 @@ public class CheckinWebActivity extends Activity {
         }
         try {
             c.kv.put("mm_token", token);
+            // 页面里另一个位置的令牌（user_detail_agent.token），签到时按 exp 挑新的用
+            String alt = m.optString("token2", "").trim();
+            if (alt.length() >= 16) {
+                c.kv.put("mm_token_alt", alt);
+            } else {
+                c.kv.remove("mm_token_alt");
+            }
             String uid = m.optString("uid", "").trim();
             if (uid.length() > 0 && !"0".equals(uid)) {
                 c.kv.put("mm_uid", uid);
@@ -410,7 +417,10 @@ public class CheckinWebActivity extends Activity {
             }
             JSONObject m = parse(value);
             String token = m == null ? "" : m.optString("token", "").trim();
-            if (token.length() >= 16) {
+            String uid = m == null ? "" : m.optString("uid", "").trim();
+            // 只认「已拿到用户 ID」的页面：登录跳到一半时 _token 可能还是上一个会话的旧值，
+            // 存下来就会出现「刚登录完就提示失效」。
+            if (token.length() >= 16 && uid.length() > 0 && !"0".equals(uid)) {
                 Cred old = Store.cred(this, s.key());
                 if (token.equals(old.kv.optString("mm_token", ""))) {
                     return;

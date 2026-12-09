@@ -200,6 +200,11 @@ public class ManageActivity extends Activity {
             LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(Ui.dp(40), Ui.dp(40));
             box.addView(arrow(R.drawable.ic_arrow_down, pos < total - 1, v -> move(s, 1)), dlp);
         } else {
+            if ("trae".equals(s.id)) {
+                // Trae 的领取要过设备校验，这里让用户填客户端真实设备号
+                box.addView(Widgets.iconButton(this, t, R.drawable.ic_shield, t.onSurfaceVariant,
+                        Lang.s("设备号"), v -> editDevice(s)));
+            }
             // 删除：先弹确认，避免误触
             box.addView(Widgets.iconButton(this, t, R.drawable.ic_delete, t.error,
                     Lang.s("删除"), v -> confirmDelete(s)));
@@ -315,6 +320,43 @@ public class ManageActivity extends Activity {
                     Store.removeAccount(this, s.key());
                     render();
                 }, Lang.s("取消"), null);
+    }
+
+    /** Trae 设备号：领取时服务端只认客户端在 aha 注册过的纯数字设备号。 */
+    private void editDevice(final Service s) {
+        Sheets.alert(this, t, Lang.s("Trae 设备号"),
+                Lang.s("Trae 只让安装过客户端并登录过的设备签到，否则一律回「当前参与用户太多」。\n\n"
+                        + "电脑上打开 TRAE 的用户目录：Windows 是 %APPDATA%\\Trae CN\\User\\globalStorage\\storage.json，"
+                        + "macOS 是 ~/Library/Application Support/Trae CN/ahanet/tt_net_config.config。\n\n"
+                        + "storage.json 里 iCubeAuthInfo://icube-dc: 开头的键，冒号后那串 12~20 位数字就是设备号；"
+                        + "tt_net_config.config 里 device_id&#* 后面的数字也行。填进来之后领取就能过。"),
+                Lang.s("填写"), () -> inputDevice(s), Lang.s("取消"), null);
+    }
+
+    private void inputDevice(final Service s) {
+        Cred c = Store.cred(this, s.key());
+        Sheets.input(this, t, Lang.s("Trae 设备号"), Lang.s("12~25 位纯数字"),
+                c.kv.optString("trae_device", ""), Lang.s("保存"), v -> {
+                    String raw = v == null ? "" : v.trim();
+                    String dev = Api.trimDevice(raw);
+                    if (raw.length() > 0 && dev.length() == 0) {
+                        Toast.makeText(this, Lang.s("设备号应为 6~25 位纯数字"), Toast.LENGTH_SHORT).show();
+                        return;
+                    }
+                    Cred nc = Store.cred(this, s.key());
+                    try {
+                        if (dev.length() == 0) {
+                            nc.kv.remove("trae_device");
+                        } else {
+                            nc.kv.put("trae_device", dev);
+                        }
+                    } catch (Exception ignored) {
+                    }
+                    Store.saveCred(this, s.key(), nc);
+                    Toast.makeText(this,
+                            dev.length() == 0 ? Lang.s("已清除设备号") : Lang.s("已保存设备号"),
+                            Toast.LENGTH_SHORT).show();
+                });
     }
 
     private void goBack() {

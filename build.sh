@@ -26,7 +26,7 @@ echo "[2/5] aapt2 link"
   -I "$SDK/platforms/android-34/android.jar" \
   --manifest AndroidManifest.xml -R build/res.zip --java gen \
   --min-sdk-version 26 --target-sdk-version 34 --auto-add-overlay \
-  --version-code 11 --version-name "1.10.0"
+  --version-code 12 --version-name "1.11.0"
 
 echo "[3/5] javac"
 javac -source 11 -target 11 -encoding UTF-8 \
@@ -43,6 +43,6 @@ cp build/base.apk build/unsigned.apk
 echo "[5/5] sign"
 "$BT/apksigner" sign --ks release.jks --ks-key-alias agentcheckin \
   --ks-pass pass:agentcheckin --key-pass pass:agentcheckin \
-  --out build/Agent-Checkin-1.10.0.apk build/aligned.apk
+  --out build/Agent-Checkin-1.11.0.apk build/aligned.apk
 
-ls -lh build/Agent-Checkin-1.10.0.apk
+ls -lh build/Agent-Checkin-1.11.0.apk

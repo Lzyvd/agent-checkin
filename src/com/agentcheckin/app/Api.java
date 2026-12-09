@@ -91,25 +91,24 @@ public final class Api {
 
     // ---------------- Trae ----------------
 
+    /** 客户端版本号参与风控，太旧会被判成非客户端（表现为 9074）。 */
+    private static final String TRAE_APP = "3.4.28";
+
+    /**
+     * Trae 的 claim 有三道坎：
+     *  1. 缺 x-device-id → 9004「订单参数不正确」（status 不校验，所以能查不能领）；
+     *  2. 设备号不是客户端在 aha 注册服务里登记过的纯数字 ID → 9074「当前参与用户太多」；
+     *  3. x-device-brand / x-device-type / x-os-version / x-app-version 不像客户端 → 同样 9074。
+     * 所以这里按客户端 `_applyUgDeviceHeaders` 的样子把头带齐，被 9074 挡下时退避重试几次。
+     */
     private static Out trae(Service s, Cred c, boolean claim) {
         String token = c.find("Cloud-IDE-Token", "cloud-ide-token", "accessToken", "token");
         if (token.length() == 0) {
             token = c.anyToken();
         }
-        Map<String, String> h = Http.head();
-        if (token.length() > 0) {
-            h.put("Authorization", "Cloud-IDE-JWT " + token);
-        }
-        h.put("X-User-Region", "CN");
-        // 2026-12 起 claim 少了这个头会直接回 9004「订单参数不正确」，status 不需要但带上无妨。
-        // 优先用页面里真实存过的设备号，取不到就按令牌派生一个稳定的 16 位值。
-        h.put("x-device-id", traeDevice(c, token));
-        h.put("Content-Type", "application/json");
-        h.put("Origin", "https://www.trae.cn");
-        h.put("Referer", "https://www.trae.cn/");
 
         Http.R r = Http.req(s.apiHost + "/trae/api/v2/ug/checkin_credits/status",
-                "POST", c.cookie, h, "{\"req_source\":1}");
+                "POST", c.cookie, traeHeaders(c, token, 0), "{\"req_source\":1}");
         if (r.code == -1) {
             return fail(Lang.f("网络不通：%s", r.body));
         }
@@ -137,61 +136,134 @@ public final class Api {
         if (!claim) {
             return new Out(Service.ST_NONE, Lang.s("今日未签") + tail);
         }
-        Http.R r2 = Http.req(s.apiHost + "/trae/api/v2/ug/checkin_credits/claim",
-                "POST", c.cookie, h, "{\"req_source\":1}");
-        JSONObject j2 = r2.json();
-        if (j2 == null) {
-            return fail(Lang.f("领取返回异常（HTTP %s）", r2.code));
+
+        // 领取：9074 多半是设备指纹没被认，退避后再试两次（换个派生设备号）
+        int[] waits = {0, 2500, 6000};
+        Http.R r2 = null;
+        JSONObject j2 = null;
+        int tries = 0;
+        for (int i = 0; i < waits.length; i++) {
+            if (waits[i] > 0) {
+                try {
+                    Thread.sleep(waits[i]);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    break;
+                }
+            }
+            tries++;
+            r2 = Http.req(s.apiHost + "/trae/api/v2/ug/checkin_credits/claim",
+                    "POST", c.cookie, traeHeaders(c, token, i), "{\"req_source\":1}");
+            j2 = r2.json();
+            if (j2 == null) {
+                break;
+            }
+            if (j2.optInt("code", -1) == 0) {
+                JSONObject d = j2.optJSONObject("data");
+                int got = d == null ? -1 : d.optInt("credits", -1);
+                return got > 0
+                        ? ok(Lang.f("签到成功，到账 %d 积分", got), got)
+                        : ok(Lang.s("签到成功") + tail);
+            }
+            if (j2.optInt("code", -1) != 9074) {
+                break;
+            }
         }
-        if (j2.optInt("code", -1) == 0) {
-            JSONObject d = j2.optJSONObject("data");
-            int got = d == null ? -1 : d.optInt("credits", -1);
-            return got > 0
-                    ? ok(Lang.f("签到成功，到账 %d 积分", got), got)
-                    : ok(Lang.s("签到成功") + tail);
+        if (j2 == null) {
+            return fail(Lang.f("领取返回异常（HTTP %s）", r2 == null ? "-" : r2.code));
         }
         int ecode = j2.optInt("code", -1);
         if (ecode == 9004) {
-            return fail(Lang.s("Trae 风控未通过（设备标识被拒），请点卡片重新登录后再试"));
+            return fail(Lang.s("Trae 设备标识被拒（9004），请在账户管理页为这个账号设置设备号"));
+        }
+        if (ecode == 9074) {
+            return fail(Lang.f("Trae 排队失败（9074，已试 %d 次）。这个码多数是设备号没被认，"
+                    + "请在账户管理页设置设备号；只是高峰期排队的话稍后再试即可", tries));
         }
         return fail(j2.optString("message", Lang.s("领取失败")));
     }
 
+    /** 与客户端 `_applyUgDeviceHeaders` 对齐的请求头。 */
+    private static Map<String, String> traeHeaders(Cred c, String token, int attempt) {
+        Map<String, String> h = Http.head();
+        if (token.length() > 0) {
+            h.put("Authorization", "Cloud-IDE-JWT " + token);
+        }
+        h.put("X-User-Region", "CN");
+        h.put("Content-Type", "application/json");
+        h.put("Origin", "https://www.trae.cn");
+        h.put("Referer", "https://www.trae.cn/");
+        String dev = traeDevice(c, token, attempt);
+        if (dev.length() > 0) {
+            h.put("x-device-id", dev);
+        }
+        h.put("x-device-brand", traeBrand());
+        h.put("x-device-type", "Android");
+        h.put("x-os-version", android.os.Build.VERSION.RELEASE == null
+                ? "13" : android.os.Build.VERSION.RELEASE);
+        h.put("x-app-version", TRAE_APP);
+        return h;
+    }
+
     /**
-     * Trae 的 x-device-id：16 位的稳定标识。
-     * 页面登录态里如果本身就是设备号就直接用；否则按令牌做一次 MD5 取前 16 位，
-     * 同一个账号每次算出来都一样，不会因为重启 App 变成「另一台设备」。
+     * x-device-id：客户端在 aha 注册服务登记过的纯数字 ID（6~25 位），
+     * 只有这种号能过 claim 的设备校验。取值顺序：
+     *   1. 用户在账户管理页手填的（来自装了 TRAE 客户端的电脑）；
+     *   2. 页面登录态里存过的纯数字设备号；
+     *   3. 按令牌派生的 15 位数字 —— 只做兜底，多半仍会被 9074 挡。
      */
-    private static String traeDevice(Cred c, String token) {
-        String saved = c.find("trae_device");
-        if (isDeviceId(saved)) {
+    private static String traeDevice(Cred c, String token, int attempt) {
+        String saved = trimDevice(c.kv.optString("trae_device", ""));
+        if (saved.length() > 0) {
             return saved;
         }
-        java.util.Iterator<String> it = c.kv.keys();
-        while (it.hasNext()) {
-            String k = it.next();
-            String lk = k.toLowerCase();
-            if (!lk.contains("device")) {
-                continue;
-            }
-            String v = c.kv.optString(k, "");
-            if (isDeviceId(v)) {
-                return v;
+        if (attempt == 0) {
+            java.util.Iterator<String> it = c.kv.keys();
+            while (it.hasNext()) {
+                String key = it.next();
+                String lk = key.toLowerCase();
+                if (lk.indexOf("device") < 0 && lk.indexOf("webid") < 0) {
+                    continue;
+                }
+                String v = trimDevice(c.kv.optString(key, ""));
+                if (v.length() > 0) {
+                    return v;
+                }
             }
         }
         String seed = token.length() > 0 ? token : c.anyToken();
         if (seed.length() == 0) {
             seed = c.cookie;
         }
-        return md5(seed).substring(0, 16);
+        if (attempt > 0) {
+            seed = seed + "#" + attempt;
+        }
+        java.math.BigInteger n = new java.math.BigInteger(md5(seed).substring(0, 15), 16);
+        String num = n.toString();
+        while (num.length() < 15) {
+            num = "1" + num;
+        }
+        return num.substring(0, 15);
     }
 
-    private static boolean isDeviceId(String v) {
+    /** 设备号只认纯数字；填错（带空格、字母）就当没填。 */
+    public static String trimDevice(String v) {
         if (v == null) {
-            return false;
+            return "";
         }
         String s = v.trim();
-        return s.length() >= 8 && s.length() <= 64 && s.matches("[A-Za-z0-9_-]+");
+        return s.matches("\\d{6,25}") ? s : "";
+    }
+
+    private static String traeBrand() {
+        try {
+            String m = android.os.Build.MODEL;
+            if (m != null && m.trim().length() > 0) {
+                return m.trim();
+            }
+        } catch (Throwable ignored) {
+        }
+        return "Android";
     }
 
     // ---------------- Qoder（国际版 / 国内版） ----------------
@@ -440,10 +512,24 @@ public final class Api {
     // ---------------- MiniMax ----------------
 
     private static Out minimax(Service s, Cred c, boolean claim) {
-        String token = mmToken(c);
-        if (token.length() == 0) {
+        java.util.List<String> tokens = mmTokens(c);
+        if (tokens.isEmpty()) {
             return login(Lang.s("没读到 MiniMax 登录令牌，请回登录页重新登录并保存"));
         }
+        // 同一个账号在页面里可能留着两个令牌（_token 与 user_detail_agent.token），
+        // 旧的那个一用就报 1022100011「登录已失效」。按 exp 从新到旧逐个试。
+        Out last = null;
+        for (int i = 0; i < tokens.size(); i++) {
+            Out o = minimaxWith(s, c, claim, tokens.get(i));
+            if (o.status != Service.ST_LOGIN) {
+                return o;
+            }
+            last = o;
+        }
+        return last;
+    }
+
+    private static Out minimaxWith(Service s, Cred c, boolean claim, String token) {
         String uid = mmUid(c);
         String ticket = mmTicket(c);
 
@@ -536,26 +622,66 @@ public final class Api {
     }
 
     /**
-     * MiniMax 的令牌：网页把登录令牌写在 localStorage 的 _token 里。
-     * 优先用保存时脚本直接读到的 mm_token，其次按固定键名取，最后才在存储里找形似令牌的值。
-     * 不能只按「键名包含 token」找 —— 页面里还有 token_plan 之类的键，会取错。
+     * MiniMax 的令牌候选，按 JWT 的 exp 从新到旧排。
+     * 网页把令牌写在 localStorage 的 _token，同时也会写一份到 user_detail_agent.token；
+     * 两者可能一新一旧，只认其中一个就会出现「刚登录完就提示失效」。
      */
-    private static String mmToken(Cred c) {
-        String[] exact = {"mm_token", "_token", "L:_token", "S:_token"};
-        for (String k : exact) {
-            String v = tidyToken(c.kv.optString(k, ""));
-            if (v.length() > 0) {
-                return v;
-            }
+    private static java.util.List<String> mmTokens(Cred c) {
+        java.util.LinkedHashSet<String> set = new java.util.LinkedHashSet<>();
+        addTok(set, c.kv.optString("mm_token", ""));
+        addTok(set, c.kv.optString("mm_token_alt", ""));
+        JSONObject u = mmUser(c);
+        if (u != null) {
+            addTok(set, u.optString("token", ""));
         }
+        addTok(set, c.kv.optString("_token", ""));
+        addTok(set, c.kv.optString("L:_token", ""));
+        addTok(set, c.kv.optString("S:_token", ""));
         java.util.Iterator<String> it = c.kv.keys();
         while (it.hasNext()) {
             String v = tidyToken(c.kv.optString(it.next(), ""));
-            if (v.length() > 0 && v.indexOf('.') > 8) {
-                return v;
+            if (v.startsWith("eyJ")) {
+                set.add(v);
             }
         }
-        return tidyToken(c.anyToken());
+        addTok(set, c.anyToken());
+        java.util.List<String> list = new java.util.ArrayList<>(set);
+        java.util.Collections.sort(list, (a, b) -> Long.compare(jwtExp(b), jwtExp(a)));
+        return list;
+    }
+
+    private static void addTok(java.util.Set<String> set, String v) {
+        String s = tidyToken(v);
+        if (s.length() > 0) {
+            set.add(s);
+        }
+    }
+
+    /** 从 JWT 的 payload 里取 exp；不是 JWT 就返回 0（排到最后）。 */
+    private static long jwtExp(String t) {
+        try {
+            int a = t.indexOf('.');
+            int b = t.indexOf('.', a + 1);
+            if (a <= 0 || b <= a) {
+                return 0;
+            }
+            String p = t.substring(a + 1, b);
+            int pad = (4 - p.length() % 4) % 4;
+            for (int i = 0; i < pad; i++) {
+                p = p + "=";
+            }
+            byte[] raw = java.util.Base64.getUrlDecoder().decode(p);
+            JSONObject o = new JSONObject(new String(raw, "UTF-8"));
+            return o.optLong("exp", 0);
+        } catch (Exception e) {
+            return 0;
+        }
+    }
+
+    /** 取最优的一个令牌（给账户信息用）。 */
+    private static String mmToken(Cred c) {
+        java.util.List<String> l = mmTokens(c);
+        return l.isEmpty() ? "" : l.get(0);
     }
 
     /** 去掉引号与 Bearer 前缀，过滤掉明显不是令牌的值。 */
@@ -1012,31 +1138,39 @@ public final class Api {
     }
 
     /** 复刻 MiniMax 客户端的 MD5 签名协议。 */
+    /** MiniMax 网页版的 UA，服务端会看。 */
+    private static final String MM_UA = "MiniMaxAgent Mozilla/5.0 (Linux; Android 13) "
+            + "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36";
+
     private static Http.R signed(String host, String path, String token, String uid, String ticket,
                                  String cookie, String method, String body) {
         long ms = System.currentTimeMillis();
         long sec = ms / 1000L;
         String b = body == null ? "" : body;
         StringBuilder qs = new StringBuilder();
+        // 与网页版 mavis-chat 的 axios 拦截器一致：公共参数 + 令牌同时出现在 query 和 token 头
         add(qs, "device_platform", "web");
         add(qs, "biz_id", "3");
         add(qs, "app_id", "3001");
         add(qs, "version_code", "22201");
         add(qs, "unix", String.valueOf(ms));
-        add(qs, "timezone_offset", "480");
+        // 单位是秒（北京 28800）；以前写成 480 分钟，服务端算时区对不上
+        add(qs, "timezone_offset", String.valueOf(
+                java.util.TimeZone.getDefault().getOffset(ms) / 1000L));
         add(qs, "timezone_id", "Asia/Shanghai");
         add(qs, "sys_language", "zh");
         add(qs, "lang", "zh");
         add(qs, "uuid", "null");
         add(qs, "device_id", "48372915");
-        add(qs, "os_name", "macOS");
+        add(qs, "os_name", "Android");
         add(qs, "browser_name", "Chrome");
         add(qs, "browser_language", "zh-CN");
-        add(qs, "browser_platform", "MacIntel");
+        add(qs, "browser_platform", "Linux armv8l");
         add(qs, "user_id", uid);
         add(qs, "op_ticket", ticket.length() > 0 ? ticket : "undefined");
-        add(qs, "screen_width", "1512");
-        add(qs, "screen_height", "982");
+        add(qs, "screen_width", "412");
+        add(qs, "screen_height", "915");
+        add(qs, "client", "web");
         add(qs, "unix", String.valueOf(ms));
         add(qs, "token", token);
         String full = path + "?" + qs;
@@ -1047,7 +1181,10 @@ public final class Api {
         String xsig = md5(sec + "I*7Cf%WZ#S&%1RlZJ&C2" + b);
 
         Map<String, String> h = Http.head();
-        if (token.length() > 0) {
+        // 网页版把令牌放在 token 头（query 里也有一份）。只发 Authorization 会被当成未登录，
+        // 这正是「登录完立刻提示失效」的原因。
+        h.put("token", token);
+        if (token.startsWith("mmoat_")) {
             h.put("Authorization", "Bearer " + token);
         }
         h.put("Content-Type", "application/json");
@@ -1056,6 +1193,7 @@ public final class Api {
         h.put("yy", yy);
         h.put("Origin", host);
         h.put("Referer", host + "/");
+        h.put("User-Agent", MM_UA);
         return Http.req(host + full, method, cookie, h, body);
     }
 
