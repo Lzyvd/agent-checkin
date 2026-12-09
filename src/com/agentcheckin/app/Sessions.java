@@ -152,6 +152,7 @@ public final class Sessions {
                 + "n=(localStorage.length||sessionStorage.length)?1:0;"
                 + "localStorage.clear();sessionStorage.clear();"
                 + "}else if(!same()){"
+                + "n=(localStorage.length||sessionStorage.length)?1:0;"
                 + "localStorage.clear();sessionStorage.clear();"
                 + "for(var k in d.ls){localStorage.setItem(k,d.ls[k]);n=1;}"
                 + "for(var k in d.ss){sessionStorage.setItem(k,d.ss[k]);n=1;}"

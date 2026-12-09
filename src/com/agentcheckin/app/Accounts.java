@@ -28,9 +28,7 @@ public final class Accounts {
             int n = Store.countOf(act, d.id);
             items[i] = d.name;
             icons[i] = Repo.iconFor(d.id);
-            if (!Repo.multiAccount(d.id) && n > 0) {
-                subs[i] = Lang.s("该平台只支持一个账号");
-            } else if (n == 0) {
+            if (n == 0) {
                 subs[i] = Lang.s("未添加");
                 if (!hasFree) {
                     pre = i;
@@ -40,24 +38,9 @@ public final class Accounts {
                 subs[i] = Lang.f("已添加 %d 个", n);
             }
         }
-        if (!hasFree) {
-            // 都已添加过：默认落在第一个还能再加账号的平台
-            for (int i = 0; i < defs.size(); i++) {
-                if (Repo.multiAccount(defs.get(i).id)) {
-                    pre = i;
-                    break;
-                }
-            }
-        }
         final int start = pre;
         Sheets.picker(act, t, Lang.s("选择平台"), items, icons, subs, start, idx -> {
             Service d = defs.get(idx);
-            if (!Repo.multiAccount(d.id) && Store.countOf(act, d.id) > 0) {
-                // 页面内签到的平台共用同一个 WebView 登录态，多账号没有意义
-                android.widget.Toast.makeText(act, Lang.s("该平台只支持一个账号"),
-                        android.widget.Toast.LENGTH_SHORT).show();
-                return;
-            }
             Service s = Store.addAccount(act, d.id);
             if (s == null) {
                 return;

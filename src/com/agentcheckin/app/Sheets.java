@@ -439,8 +439,78 @@ public final class Sheets {
         fill.setBackground(Ui.circle(on ? t.primary : 0x00000000));
     }
 
-    /** 底部弹层菜单。items 为文案，icons 可传 null。 */
-    public static Dialog sheet(Activity act, Theme t, String title, String[] items, int[] icons,
+    /**
+     * 带勾选的底部菜单：current 为当前生效的那一项，右侧画一个主色对勾。
+     * 用于「排序方式」这类设置项，让用户一眼看到现在用的是哪种。
+     */
+    public static Dialog sheetCheck(Activity act, Theme t, String title, String[] items,
+                                    int[] icons, int current, final OnPick cb) {
+        final ADialog d = new ADialog(act, R.style.DialogTheme);
+        LinearLayout panel = Ui.column(act);
+        panel.setBackground(Ui.roundTop(t.dark ? t.sHigh : t.sLow, 28));
+        Ui.pad(panel, 8, 12, 8, 12 + Ui.navBarHeight(act));
+
+        LinearLayout handle = new LinearLayout(act);
+        View grip = new View(act);
+        grip.setBackground(Ui.round(t.outlineVariant, 2));
+        handle.setGravity(Gravity.CENTER);
+        handle.addView(grip, new LinearLayout.LayoutParams(Ui.dp(32), Ui.dp(4)));
+        panel.addView(handle, Ui.matchH(20));
+
+        if (title != null) {
+            TextView tt = Ui.text(act, title, 16, t.onSurface, true);
+            tt.setPadding(Ui.dp(16), Ui.dp(8), Ui.dp(8), Ui.dp(4));
+            panel.addView(tt);
+        }
+
+        for (int i = 0; i < items.length; i++) {
+            final int idx = i;
+            LinearLayout row = Ui.row(act);
+            Ui.pad(row, 16, 14, 16, 14);
+            row.setBackground(Ui.ripple(Ui.round(0x00000000, 0), Ui.alpha(t.onSurface, 0.10f)));
+            if (icons != null && i < icons.length && icons[i] != 0) {
+                LinearLayout ib = new LinearLayout(act);
+                ib.setGravity(Gravity.CENTER);
+                ib.addView(Ui.icon(act, icons[i], t.onSurfaceVariant, 22),
+                        new LinearLayout.LayoutParams(Ui.dp(22), Ui.dp(22)));
+                LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(Ui.dp(22), Ui.dp(22));
+                ilp.rightMargin = Ui.dp(16);
+                row.addView(ib, ilp);
+            }
+            TextView tv = Ui.text(act, items[i], 15, t.onSurface, false);
+            row.addView(tv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            if (i == current) {
+                row.addView(Ui.icon(act, R.drawable.ic_check, t.primary, 20),
+                        new LinearLayout.LayoutParams(Ui.dp(20), Ui.dp(20)));
+            } else {
+                row.addView(new View(act), new LinearLayout.LayoutParams(Ui.dp(20), Ui.dp(20)));
+            }
+            row.setOnClickListener(v -> {
+                if (d.host != null) {
+                    d.host.close();
+                }
+                if (cb != null) {
+                    cb.onPick(idx);
+                }
+            });
+            panel.addView(row);
+        }
+
+        panel.addView(new View(act), new LinearLayout.LayoutParams(1, Ui.dp(8)));
+
+        ScrollView sc = new ScrollView(act);
+        sc.setVerticalScrollBarEnabled(false);
+        sc.addView(panel);
+        d.setContentView(sc);
+        d.show();
+        window(act, d, 1f, Gravity.BOTTOM);
+        final Host host = new Host(d, sc, sc, true);
+        d.host = host;
+        sc.post(() -> Anim.sheetIn(sc, d.getWindow(), sc));
+        return d;
+    }
+
+    /** 底部弹层菜单。items 为文案，icons 可传 null。 */    public static Dialog sheet(Activity act, Theme t, String title, String[] items, int[] icons,
                                final OnPick cb) {
         final ADialog d = new ADialog(act, R.style.DialogTheme);
         LinearLayout panel = Ui.column(act);

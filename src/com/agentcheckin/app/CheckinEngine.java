@@ -45,6 +45,8 @@ public class CheckinEngine {
     private int gapMs = 600;
     private boolean clicked;
     private boolean webStarted;
+    /** 这个账号的页面签到脚本是否已经跑过，防止刷新兜底时重复执行。 */
+    private boolean webRan;
     private boolean cancelled;
 
     public CheckinEngine(Activity act) {
@@ -93,11 +95,13 @@ public class CheckinEngine {
                     }
                     webStarted = true;
                     final Service s = current;
-                    h.postDelayed(() -> {
+                    // localStorage / sessionStorage 是按域共享的，上一个账号留下的键会被这个账号读到，
+                    // 所以先把页面存储整块换成这个账号自己的，再跑签到脚本。
+                    applyStorage(s, () -> h.postDelayed(() -> {
                         if (current == s) {
                             runWebCheckin();
                         }
-                    }, 1000);
+                    }, 1200));
                     return;
                 }
                 if (!Api.visitOnly(current)) {
@@ -173,6 +177,7 @@ public class CheckinEngine {
         current = queue.get(idx);
         clicked = false;
         webStarted = false;
+        webRan = false;
         if (listener != null) {
             listener.onStart(current);
         }
@@ -218,9 +223,10 @@ public class CheckinEngine {
 
     private void runWebCheckin() {
         final Service s = current;
-        if (s == null) {
+        if (s == null || webRan) {
             return;
         }
+        webRan = true;
         WebCheckin.start(web, true, (status, msg, name, credit, earn) -> {
             if (cancelled || current != s) {
                 return;
@@ -239,6 +245,50 @@ public class CheckinEngine {
             }
             deliver(status, msg, earn);
         });
+    }
+
+    /**
+     * 把这个账号保存的页面存储写回 WebView。
+     *
+     * 写回后如果和页面现有内容不一致，脚本会返回 1 并触发一次 reload；
+     * 这里把 webStarted 放回 false，等刷新完的 onPageFinished 再走一遍
+     * （第二次比对已经一致，不会再刷，直接往下签到）。
+     */
+    private void applyStorage(final Service s, final Runnable then) {
+        if (current != s) {
+            return;
+        }
+        try {
+            web.evaluateJavascript(Sessions.restoreJs(Store.cred(act, s.key()), false), v -> {
+                if (cancelled || current != s) {
+                    return;
+                }
+                boolean reload = v != null && v.replace("\"", "").trim().equals("1");
+                if (!reload) {
+                    then.run();
+                    return;
+                }
+                webStarted = false;
+                h.postDelayed(() -> {
+                    if (current != s) {
+                        return;
+                    }
+                    try {
+                        web.reload();
+                    } catch (Exception e) {
+                        then.run();
+                    }
+                }, 60);
+                // 兜底：万一刷新没有回到 onPageFinished，也不要干等到超时
+                h.postDelayed(() -> {
+                    if (current == s && !webRan) {
+                        runWebCheckin();
+                    }
+                }, 12000);
+            });
+        } catch (Exception e) {
+            then.run();
+        }
     }
 
     /**
