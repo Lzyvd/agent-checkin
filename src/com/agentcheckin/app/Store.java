@@ -65,6 +65,7 @@ public final class Store {
         List<Service> defs = Repo.defaults();
         List<Service> keep = new ArrayList<>();
         List<String> dropped = new ArrayList<>();
+        boolean changed = false;
         for (Service s : list) {
             Service d = null;
             for (Service x : defs) {
@@ -92,13 +93,20 @@ public final class Store {
             if (s.name == null || s.name.length() == 0) {
                 s.name = d.name;
             }
-            if ("workbuddy".equals(d.id)) {
-                // 旧版登录页指向 /app，会被重定向到官网首页，统一换成站点根地址
-                s.loginUrl = d.loginUrl;
-                s.checkinUrl = d.checkinUrl;
+            if ("workbuddy".equals(d.id) || "minimax".equals(d.id)) {
+                // 这两个平台的网页入口改过：WorkBuddy 去掉 /app，MiniMax 统一到 agent.minimax.cn。
+                // 老存档里可能还是旧地址，这里直接用内置配置覆盖。
+                if (!d.loginUrl.equals(s.loginUrl) || !d.checkinUrl.equals(s.checkinUrl)
+                        || !d.apiHost.equals(s.apiHost)) {
+                    s.loginUrl = d.loginUrl;
+                    s.checkinUrl = d.checkinUrl;
+                    s.apiHost = d.apiHost;
+                    changed = true;
+                }
             }
             if (!d.name.equals(s.name)) {
                 s.name = d.name;
+                changed = true;
             }
             keep.add(s);
         }
@@ -109,7 +117,7 @@ public final class Store {
             }
             e.apply();
         }
-        if (!dropped.isEmpty() || keep.size() != list.size()) {
+        if (changed || !dropped.isEmpty() || keep.size() != list.size()) {
             saveServices(c, keep);
         }
         return keep;

@@ -40,7 +40,10 @@ public class CheckinWebActivity extends Activity {
     private TextView saveBtn;
     private boolean busy;
     private boolean saved;
+    private boolean autoCaptured;
     private boolean pendingWebCheck;
+    /** MiniMax 页面会自动轮询登录令牌，命中后自动保存并签到。 */
+    private int mmTries;
     private final Handler h = new Handler(Looper.getMainLooper());
 
     @Override
@@ -169,6 +172,12 @@ public class CheckinWebActivity extends Activity {
                         tip.setText(Lang.s("还没保存过。登录成功后点右上角「保存」，之后就能一键签到。"));
                     }
                 }
+                if ("minimax".equals(s.id) && !saved) {
+                    // 登录回到 agent.minimax.cn 后令牌才出现，这里自动等着捡
+                    mmTries = 0;
+                    h.removeCallbacks(CheckinWebActivity.this::probeMm);
+                    h.postDelayed(CheckinWebActivity.this::probeMm, 1200);
+                }
             }
         });
 
@@ -199,9 +208,8 @@ public class CheckinWebActivity extends Activity {
             JSONObject o = parse(value);
             JSONObject kv = o == null ? new JSONObject() : o.optJSONObject("kv");
             String hk = o == null ? "" : o.optString("hk", "");
-            String cookie = cookiesFor(s.loginUrl, s.apiHost);
             Cred c = new Cred();
-            c.cookie = cookie;
+            c.cookie = cookiesFor(s.loginUrl, s.apiHost);
             c.ts = System.currentTimeMillis();
             if (kv != null) {
                 c.kv = kv;
@@ -212,20 +220,135 @@ public class CheckinWebActivity extends Activity {
                 } catch (Exception ignored) {
                 }
             }
-            String dn = c.displayName();
-            c.account = dn.length() > 0 ? dn : guessAccount(c);
-            if (cookie.length() == 0 && c.kv.length() == 0) {
-                busy = false;
-                saveBtn.setEnabled(true);
-                saveBtn.setAlpha(1f);
-                tip.setText(Lang.s("还没读到登录状态：请先在页面里完成登录（扫码或手机号），再点保存。"));
+            if ("minimax".equals(s.id)) {
+                // MiniMax 的令牌不一定能在通用存储里取准，这里再用固定键名读一次
+                web.evaluateJavascript(Repo.MM_CRED_JS, mm -> {
+                    mergeMinimax(c, parse(mm));
+                    finishSave(c);
+                });
+            } else {
+                finishSave(c);
+            }
+        });
+    }
+
+    /** 保存收尾：判空、落盘、立刻签到。 */
+    private void finishSave(Cred c) {
+        boolean mm = "minimax".equals(s.id);
+        String dn = c.displayName();
+        c.account = dn.length() > 0 ? dn : guessAccount(c);
+        boolean empty = c.cookie.length() == 0 && c.kv.length() == 0;
+        if (mm && c.kv.optString("mm_token", "").length() == 0) {
+            // 没有令牌就一定签不了，不写「已登录」的假状态
+            String url = web == null ? null : web.getUrl();
+            if (url != null && url.indexOf("account.minimax") >= 0) {
+                resetSave(Lang.s("请先在页面里完成登录（扫码或手机号），登录成功后再点「保存」。"));
+            } else {
+                resetSave(Lang.s("没读到 MiniMax 登录令牌，请回登录页重新登录并保存"));
+            }
+            return;
+        }
+        if (empty) {
+            resetSave(Lang.s("还没读到登录状态：请先在页面里完成登录（扫码或手机号），再点保存。"));
+            return;
+        }
+        Store.saveCred(this, s.id, c);
+        CookieManager.getInstance().flush();
+        saved = true;
+        h.postDelayed(this::runNow, 260);
+    }
+
+    private void resetSave(String msg) {
+        busy = false;
+        saveBtn.setEnabled(true);
+        saveBtn.setAlpha(1f);
+        tip.setText(msg);
+    }
+
+    /**
+     * 把 MiniMax 页面里读到的令牌 / 用户 ID / 昵称写进凭据。
+     * 用固定的 mm_ 前缀，之后按 id 取，不会被页面里别的键干扰。
+     */
+    private void mergeMinimax(Cred c, JSONObject m) {
+        if (m == null) {
+            return;
+        }
+        String token = m.optString("token", "").trim();
+        if (token.length() < 16) {
+            return;
+        }
+        try {
+            c.kv.put("mm_token", token);
+            String uid = m.optString("uid", "").trim();
+            if (uid.length() > 0 && !"0".equals(uid)) {
+                c.kv.put("mm_uid", uid);
+            }
+            String ticket = m.optString("ticket", "").trim();
+            if (ticket.length() > 0) {
+                c.kv.put("mm_ticket", ticket);
+            }
+            String name = m.optString("name", "").trim();
+            if (name.length() > 0) {
+                c.kv.put("mm_name", name);
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    /**
+     * MiniMax 登录成功后会把令牌写进 localStorage 的 _token。
+     * 这里在页面加载完成后轮询几次，读到就自动保存并签到，用户不用再点「保存」。
+     */
+    private void probeMm() {
+        if (web == null || saved || busy) {
+            return;
+        }
+        String url = web.getUrl();
+        if (url == null || url.indexOf("agent.minimax.cn") < 0) {
+            return;
+        }
+        web.evaluateJavascript(Repo.MM_CRED_JS, value -> {
+            if (web == null || saved || busy) {
                 return;
             }
-            Store.saveCred(this, s.id, c);
-            CookieManager.getInstance().flush();
-            saved = true;
-            h.postDelayed(this::runNow, 260);
+            JSONObject m = parse(value);
+            String token = m == null ? "" : m.optString("token", "").trim();
+            if (token.length() >= 16) {
+                Cred old = Store.cred(this, s.id);
+                if (token.equals(old.kv.optString("mm_token", ""))) {
+                    return;
+                }
+                autoSaveMm(m, !old.valid());
+                return;
+            }
+            if (++mmTries <= 24) {
+                h.postDelayed(this::probeMm, 1500);
+            }
         });
+    }
+
+    private void autoSaveMm(JSONObject m, boolean first) {
+        busy = true;
+        Cred c = new Cred();
+        c.cookie = cookiesFor(s.loginUrl, s.apiHost);
+        c.ts = System.currentTimeMillis();
+        mergeMinimax(c, m);
+        String name = m.optString("name", "").trim();
+        c.account = name.length() > 0 ? name : "";
+        Store.saveCred(this, s.id, c);
+        CookieManager.getInstance().flush();
+        saved = true;
+        saveBtn.setEnabled(false);
+        saveBtn.setAlpha(0.6f);
+        if (!first) {
+            // 只是令牌刷新：静默更新，别把正在看页面的人弹出去
+            busy = false;
+            tip.setText(Lang.s("登录状态已更新"));
+            return;
+        }
+        autoCaptured = true;
+        tip.setText(Lang.s("已自动读取登录状态，正在签到…"));
+        h.postDelayed(this::runNow, 200);
     }
 
     /** 保存完立刻跑一次签到，用户不用再回首页点一次。 */
@@ -255,7 +378,9 @@ public class CheckinWebActivity extends Activity {
             }
             return;
         }
-        tip.setText(Lang.s("已保存，正在签到…"));
+        if (!autoCaptured) {
+            tip.setText(Lang.s("已保存，正在签到…"));
+        }
         final Cred c = Store.cred(this, s.id);
         new Thread(() -> {
             final Api.Out out = Api.run(s, c, true);

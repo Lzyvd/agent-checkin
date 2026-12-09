@@ -4,7 +4,7 @@
 
 `Android 8.0+` · `147 KB` · `Material Design 3` · `三语` · `GPL-3.0`
 
-- **包名**：`com.agentcheckin.app` ｜ **版本**：1.5.0 (6)
+- **包名**：`com.agentcheckin.app` ｜ **版本**：1.6.0 (7)
 - **支持系统**：Android 8.0 及以上（minSdk 26，targetSdk 34）
 - **依赖**：零第三方库，不接任何服务端
 
@@ -12,15 +12,15 @@
 
 ## 一、安装
 
-1. 下载 `Agent-Checkin-1.5.0.apk` 并传到手机。
+1. 下载 `Agent-Checkin-1.6.0.apk` 并传到手机。
 2. 在文件管理器里点开安装，按提示允许「安装未知应用」。
 3. 或使用 adb：
 
 ```bash
-adb install -r Agent-Checkin-1.5.0.apk
+adb install -r Agent-Checkin-1.6.0.apk
 ```
 
-> 安装包使用本地自签名证书（`CN=Agent Checkin`），非应用商店上架包，安装时出现「未知来源」提示属正常。签名与 1.4.0 一致，可直接覆盖安装，登录态不丢。
+> 安装包使用本地自签名证书（`CN=Agent Checkin`），非应用商店上架包，安装时出现「未知来源」提示属正常。签名与 1.5.0 一致，可直接覆盖安装，登录态不丢。
 
 ---
 
@@ -49,6 +49,8 @@ adb install -r Agent-Checkin-1.5.0.apk
 ```
 
 > **WorkBuddy 例外**：它的签到接口只认页面自己的 Bearer 令牌，所以不在原生侧重放请求，而是把隐藏 WebView 停在 `www.workbuddy.cn`，在该页面上下文里执行签到脚本。Cookie、令牌、同源策略全都交给浏览器自己处理。
+>
+> **MiniMax Code**：登录页固定在 `https://agent.minimax.cn/`（账号登录走 `account.minimax.cn` 的 SSO，登录完自动跳回）。网页把令牌写在 `localStorage` 的 `_token`，用户资料写在 `user_detail_agent`；App 在页面加载完成后自动轮询这两个键，读到令牌就自动保存并签到，不必再点「保存」。
 
 ---
 
@@ -59,7 +61,7 @@ adb install -r Agent-Checkin-1.5.0.apk
 | **WorkBuddy** | `POST www.workbuddy.cn/billing/meter/checkin-status`<br>`POST …/billing/meter/daily-checkin` | 页面内执行（Bearer 令牌由页面提供） | 100 积分，连签 7 天共 1000 |
 | **Trae** | `POST api.trae.cn/trae/api/v2/ug/checkin_credits/status`<br>`POST …/claim` | 接口直连（`Authorization: Cloud-IDE-JWT`） | 100 积分 |
 | **Qoder** | `GET qoder.com/sash/api/v1/me/campaigns`<br>`POST …/campaigns/{id}/claim` | 接口直连（`Bearer` + `Cosy-ClientType: 10`） | 100 Credits |
-| **MiniMax Code** | `GET agent.minimax.cn/minimax-cloud/api/v1/signin/status`<br>`POST …/signin/claim` | 接口直连（MD5 签名：`yy` / `x-signature`） | 400，第 4、7 天 1000 |
+| **MiniMax Code** | `GET agent.minimax.cn/minimax-cloud/api/v1/signin/status`<br>`POST …/signin/claim` | 接口直连（MD5 签名：`yy` / `x-signature`；令牌取页面 `_token`） | 400，第 4、7 天 1000 |
 
 > 1.4.0 移除了「千问办公」与「豆包工作」：前者没有可调的领取接口、后者网页端没有签到入口，两个都只能靠打开页面撞运气，容易误导。老版本升级时对应条目与本地凭据会自动清理，签到历史保留。
 
@@ -70,7 +72,7 @@ adb install -r Agent-Checkin-1.5.0.apk
 - Trae：`status` 未授权时返回 `code: 1001`，`claim` 成功返回 `code: 0` + `data.credits`
 - Qoder：未授权返回 `401 TOKEN_INVALID`；`claim` 幂等，重复领返回 `replayed: true` 不重复发放
 - WorkBuddy：`/billing/meter/*` 未授权一律返回 `401 {"error":"invalid_token"}`，说明鉴权在网关层、要求 `Authorization: Bearer`
-- MiniMax：未签名返回 `400 invalid signature`，签名算法已与参考实现逐字节比对一致
+- MiniMax：未签名返回 `400 invalid signature`；`GET /signin/status` 无令牌一律 `401`，说明校验的是请求里的 `token` 参数（页面 `_token`），签名只依赖 `x-timestamp` + 固定盐值
 
 平台改版会让接口失效，这种情况 App 会把服务端的原始错误显示在卡片副标题里，不会静默失败。
 
@@ -85,7 +87,7 @@ adb install -r Agent-Checkin-1.5.0.apk
 | **WorkBuddy** | `sessionStorage.website-nickname` → `GET /console/accounts`（取 `enterpriseUserName` / `nickname`）→ 页面昵称 | `POST /billing/meter/get-user-resource-summary`（Σ `Packages[].CycleRemainCapacity`） |
 | **Trae** | 页面存储 / JWT | `GET /trae/api/v2/pay/ide_user_ent_usage`（Σ 各资源包 `credits_limit - credits_amount`） |
 | **Qoder** | 页面存储 / JWT | `GET /sash/api/v1/me`（依次尝试 `me` / `user/info` / `me/credits` / `me/balance`） |
-| **MiniMax** | 页面存储 / JWT | 签到面板不返回总余额，只显示昵称 |
+| **MiniMax** | `localStorage._token` 对应的 `user_detail_agent.nickname` | 签到面板不返回总余额，只显示昵称 |
 
 **WorkBuddy 显示的是昵称，不是账号**：读不到昵称时宁可留空，也不把邮箱 / 手机号摆在卡片上。余额读取失败不影响签到，只是不显示数字。
 
@@ -147,7 +149,7 @@ git clone https://github.com/Lzyvd/agent-checkin.git
 cd agent-checkin
 export ANDROID_HOME=/path/to/android-sdk   # 需 build-tools;34.0.0、platforms;android-34
 ./build.sh
-# 产物：build/Agent-Checkin-1.5.0.apk
+# 产物：build/Agent-Checkin-1.6.0.apk
 ```
 
 首次构建会自动生成 `release.jks`（口令 `agentcheckin`），该文件已被 `.gitignore` 忽略，不会入库。
@@ -180,6 +182,7 @@ res/values-en, values-zh-rTW  桌面图标名
 ## 八、已知限制
 
 - **令牌存 IndexedDB 的平台**：页面存储抓不到，App 会在登录页里挂钩子记录页面请求头中的 `Authorization`；若平台连请求头都不带（纯 Cookie 鉴权），则只能靠 Cookie。两条路都走不通时会明确提示「没读到登录凭据」。
+- **MiniMax 只认页面令牌**：`_token` 存在时才可能签到成功。老版本按「键名包含 token」取值，会被 `token_plan_*` 这类键带偏，因此 1.6.0 改为按固定键名读取，并在保存时把结果写成 `mm_token` / `mm_uid` / `mm_ticket` / `mm_name`；保存时读不到令牌会直接提示，而不是记成「已登录」。
 - **WorkBuddy 签到是活动制**：按「期」进行，每期有截止日期，活动结束后接口会报错，届时需要等官方开下一期。
 - **接口会变**：平台改版后接口路径或字段可能调整，届时需要更新 `Api.java` / `Repo.java`，属于正常维护成本。
 - **微信 / QQ 授权登录**在 WebView 内无法唤起，请改用手机号 + 验证码 / 密码。

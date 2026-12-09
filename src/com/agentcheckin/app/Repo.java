@@ -111,6 +111,33 @@ public final class Repo {
                     + "}catch(e){return '{}';}})();";
 
     /**
+     * MiniMax Code 的登录态提取。
+     * 网页把令牌放在 localStorage 的 _token（有时是带引号的 JSON 串，也可能是 Cookie），
+     * 用户资料放在 user_detail_agent（realUserID / op_ticket / nickname）。
+     * 直接用固定键名读，避免「按包含 token 匹配」误取到别的键。
+     */
+    public static final String MM_CRED_JS =
+            "(function(){try{\nvar o={token:'',uid:'',ticket:'',name:'',href:location.href};\n"
+                    + "function clean(v){v=v==null?'':(''+v).trim();\nif(v.length>32)v=v.substring(0,32);\n"
+                    + "if(v.indexOf('@')>0||/^1[0-9]{10}$/.test(v))return '';\n"
+                    + "if(/^(null|undefined|true|false)$/i.test(v))return '';\nif(v.charAt(0)==='{'||v.charAt(0)==='[')return '';\n"
+                    + "return v;}\nfunction tok(v){var s=v==null?'':(''+v).trim();\n"
+                    + "if(s.length>1&&s.charAt(0)==='\"'&&s.charAt(s.length-1)==='\"'){try{s=JSON.parse(s);}catch(e){}}\n"
+                    + "if(s.indexOf('Bearer ')===0)s=s.substring(7);\nif(s.length<16||s.length>6000)return '';\n"
+                    + "if(s.charAt(0)==='{'||s.charAt(0)==='[')return '';\nreturn s;}\n"
+                    + "try{o.token=tok(localStorage.getItem('_token'));}catch(e){}\nvar u=null;\n"
+                    + "try{u=JSON.parse(localStorage.getItem('user_detail_agent')||'null');}catch(e){}\nif(u&&typeof u==='object'){\n"
+                    + "o.uid=''+(u.realUserID||u.real_user_id||u.user_id||u.uid||'');\no.ticket=u.op_ticket?(''+u.op_ticket):'';\n"
+                    + "o.name=clean(u.nickname||u.name||u.userName||u.nick_name||'');\nif(!o.token)o.token=tok(u.token);}\n"
+                    + "if(!o.token){try{var m=(' '+document.cookie).match(/[; ]_token=([^;]+)/);\n"
+                    + "if(m)o.token=tok(decodeURIComponent(m[1]));}catch(e){}}\n"
+                    + "if(!o.token){try{for(var i=0;i<localStorage.length;i++){\n"
+                    + "var s=tok(localStorage.getItem(localStorage.key(i)));\n"
+                    + "if(s&&s.indexOf('eyJ')===0){o.token=s;break;}}}catch(e){}}\n"
+                    + "if(!o.uid){try{o.uid=''+(localStorage.getItem('ANONYMOUS_REAL_USER_ID')||'');}catch(e){}}\n"
+                    + "return JSON.stringify(o);\n}catch(e){return '{\"err\":1}';}})();";
+
+    /**
      * WorkBuddy 的页面内签到脚本。
      * 在 www.workbuddy.cn 页面上下文里执行，用页面自己的登录态（Bearer 令牌 / Cookie）请求。
      * 结果写到 window.__acr，原生侧轮询读取；文案由原生侧按语言拼，脚本只回传状态与数字。

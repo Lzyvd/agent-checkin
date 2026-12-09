@@ -379,26 +379,24 @@ public final class Api {
     // ---------------- MiniMax ----------------
 
     private static Out minimax(Service s, Cred c, boolean claim) {
-        String token = c.find("token", "access_token", "accessToken");
+        String token = mmToken(c);
         if (token.length() == 0) {
-            token = c.anyToken();
+            return login(Lang.s("没读到 MiniMax 登录令牌，请回登录页重新登录并保存"));
         }
-        if (token.startsWith("Bearer ")) {
-            token = token.substring(7);
-        }
-        String uid = c.find("user_id", "userId", "realUserID", "uid");
-        if (uid.length() == 0) {
-            uid = "0";
-        }
-        Http.R r = signed(s.apiHost, "/minimax-cloud/api/v1/signin/status", token, uid,
+        String uid = mmUid(c);
+        String ticket = mmTicket(c);
+
+        Http.R r = signed(s.apiHost, "/minimax-cloud/api/v1/signin/status", token, uid, ticket,
                 c.cookie, "GET", null);
         if (r.code == -1) {
             return fail(Lang.f("网络不通：%s", r.body));
         }
         if (r.code == 401 || r.code == 403) {
-            return login(token.length() == 0
-                    ? Lang.s("没读到 MiniMax 登录令牌，请回登录页重新登录并保存")
-                    : Lang.s("登录已失效，请重新登录 MiniMax"));
+            return login(Lang.s("登录已失效，请重新登录 MiniMax"));
+        }
+        if (r.code == 400) {
+            // 签名或公共参数被拒，通常是页面改版，重新登录一次即可拿到新令牌
+            return login(Lang.s("签名未被接受，请回登录页重新登录一次"));
         }
         JSONObject j = r.json();
         if (j == null) {
@@ -406,17 +404,16 @@ public final class Api {
         }
         JSONObject base = j.optJSONObject("base_resp");
         int sc = base == null ? 0 : base.optInt("status_code", 0);
-        if (r.code == 401 || r.code == 403 || sc == 1022100011) {
+        if (sc == 1022100011 || sc == 1000048) {
             return login(Lang.s("登录已失效，请重新登录 MiniMax"));
         }
-        if (r.code == 400) {
-            return login(token.length() == 0
-                    ? Lang.s("没读到 MiniMax 登录令牌，请回登录页重新登录并保存")
-                    : Lang.s("签名未被接受，请回登录页重新登录一次"));
+        if (sc != 0) {
+            return fail(base == null ? Lang.s("接口无数据")
+                    : base.optString("status_msg", Lang.f("接口返回 code=%d", sc)));
         }
         JSONObject data = j.optJSONObject("data");
         if (data == null) {
-            return fail(base == null ? Lang.s("接口无数据") : base.optString("status_msg", Lang.s("接口无数据")));
+            return fail(Lang.s("接口无数据"));
         }
         JSONArray days = data.optJSONArray("days");
         JSONObject today = null;
@@ -445,27 +442,141 @@ public final class Api {
         if (!claim) {
             return new Out(Service.ST_NONE, Lang.s("今日可领") + tail);
         }
-        Http.R r2 = signed(s.apiHost, "/minimax-cloud/api/v1/signin/claim", token, uid,
+        Http.R r2 = signed(s.apiHost, "/minimax-cloud/api/v1/signin/claim", token, uid, ticket,
                 c.cookie, "POST", "{}");
         JSONObject j2 = r2.json();
         if (j2 == null) {
             return fail(Lang.f("领取返回异常（HTTP %s）", r2.code));
         }
         JSONObject base2 = j2.optJSONObject("base_resp");
-        if (r2.code == 401 || (base2 != null && base2.optInt("status_code", 0) == 1022100011)) {
+        int sc2 = base2 == null ? 0 : base2.optInt("status_code", 0);
+        if (r2.code == 401 || r2.code == 403 || sc2 == 1022100011 || sc2 == 1000048) {
             return login(Lang.s("登录已失效，请重新登录 MiniMax"));
         }
+        if (sc2 != 0) {
+            return fail(base2 == null ? Lang.s("领取失败")
+                    : base2.optString("status_msg", Lang.s("领取失败")));
+        }
         JSONObject d2 = j2.optJSONObject("data");
-        int cr = d2 == null ? 0 : d2.optInt("claim_result", 0);
+        if (d2 == null) {
+            return fail(Lang.s("领取失败"));
+        }
+        int cr = d2.optInt("claim_result", 0);
+        int got = d2.optInt("points", pts);
         if (cr == 1) {
-            int got = d2.optInt("points", pts);
-            return ok(Lang.f("签到成功，到账 %d 积分", got), got);
+            return got > 0
+                    ? ok(Lang.f("签到成功，到账 %d 积分", got), got)
+                    : ok(Lang.s("签到成功"));
         }
         if (cr == 2) {
             return already(Lang.s("今日已签到"), pts);
         }
-        return fail(base2 == null ? Lang.s("领取失败")
-                : base2.optString("status_msg", Lang.s("领取失败")));
+        return fail(Lang.f("领取失败 code=%d", cr));
+    }
+
+    /**
+     * MiniMax 的令牌：网页把登录令牌写在 localStorage 的 _token 里。
+     * 优先用保存时脚本直接读到的 mm_token，其次按固定键名取，最后才在存储里找形似令牌的值。
+     * 不能只按「键名包含 token」找 —— 页面里还有 token_plan 之类的键，会取错。
+     */
+    private static String mmToken(Cred c) {
+        String[] exact = {"mm_token", "_token", "L:_token", "S:_token"};
+        for (String k : exact) {
+            String v = tidyToken(c.kv.optString(k, ""));
+            if (v.length() > 0) {
+                return v;
+            }
+        }
+        java.util.Iterator<String> it = c.kv.keys();
+        while (it.hasNext()) {
+            String v = tidyToken(c.kv.optString(it.next(), ""));
+            if (v.length() > 0 && v.indexOf('.') > 8) {
+                return v;
+            }
+        }
+        return tidyToken(c.anyToken());
+    }
+
+    /** 去掉引号与 Bearer 前缀，过滤掉明显不是令牌的值。 */
+    private static String tidyToken(String v) {
+        if (v == null) {
+            return "";
+        }
+        String s = v.trim();
+        if (s.length() > 2 && s.charAt(0) == '"' && s.charAt(s.length() - 1) == '"') {
+            s = s.substring(1, s.length() - 1);
+        }
+        if (s.startsWith("Bearer ")) {
+            s = s.substring(7);
+        }
+        if (s.length() < 16 || s.length() > 6000) {
+            return "";
+        }
+        if (s.charAt(0) == '{' || s.charAt(0) == '[') {
+            return "";
+        }
+        return s;
+    }
+
+    private static JSONObject mmUser(Cred c) {
+        String raw = c.kv.optString("user_detail_agent",
+                c.kv.optString("L:user_detail_agent", ""));
+        if (raw.length() == 0 || raw.charAt(0) != '{') {
+            return null;
+        }
+        try {
+            return new JSONObject(raw);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private static String mmUid(Cred c) {
+        String v = c.kv.optString("mm_uid", "").trim();
+        if (v.length() > 0 && !"0".equals(v)) {
+            return v;
+        }
+        JSONObject u = mmUser(c);
+        if (u != null) {
+            long id = u.optLong("realUserID", u.optLong("real_user_id", u.optLong("user_id", 0L)));
+            if (id > 0) {
+                return String.valueOf(id);
+            }
+            String s = u.optString("uid", "");
+            if (s.length() > 0) {
+                return s;
+            }
+        }
+        String s = c.find("realUserID");
+        if (s.matches("\\d{1,20}")) {
+            return s;
+        }
+        return "0";
+    }
+
+    private static String mmTicket(Cred c) {
+        String v = c.kv.optString("mm_ticket", "").trim();
+        if (v.length() > 0) {
+            return v;
+        }
+        JSONObject u = mmUser(c);
+        return u == null ? "" : u.optString("op_ticket", "");
+    }
+
+    private static String mmNick(Cred c) {
+        String v = c.kv.optString("mm_name", "").trim();
+        if (v.length() > 0) {
+            return v;
+        }
+        JSONObject u = mmUser(c);
+        if (u == null) {
+            return "";
+        }
+        String n = u.optString("nickname", "");
+        if (n.length() == 0) {
+            n = u.optString("name", u.optString("userName", ""));
+        }
+        return cleanName(n);
     }
 
     // ---------------- 账户信息（昵称 + 余额） ----------------
@@ -492,6 +603,13 @@ public final class Api {
                 workbuddyBalance(s, c, p);
             } else if ("qoder".equals(s.id)) {
                 qoderProfile(s, c, p);
+            } else if ("minimax".equals(s.id)) {
+                String nick = mmNick(c);
+                if (nick.length() > 0) {
+                    p.name = nick;
+                } else if (p.name != null && p.name.indexOf('@') > 0) {
+                    p.name = "";
+                }
             }
         } catch (Exception ignored) {
         }
@@ -831,7 +949,7 @@ public final class Api {
     }
 
     /** 复刻 MiniMax 客户端的 MD5 签名协议。 */
-    private static Http.R signed(String host, String path, String token, String uid,
+    private static Http.R signed(String host, String path, String token, String uid, String ticket,
                                  String cookie, String method, String body) {
         long ms = System.currentTimeMillis();
         long sec = ms / 1000L;
@@ -853,14 +971,16 @@ public final class Api {
         add(qs, "browser_language", "zh-CN");
         add(qs, "browser_platform", "MacIntel");
         add(qs, "user_id", uid);
-        add(qs, "op_ticket", "undefined");
+        add(qs, "op_ticket", ticket.length() > 0 ? ticket : "undefined");
         add(qs, "screen_width", "1512");
         add(qs, "screen_height", "982");
         add(qs, "unix", String.valueOf(ms));
         add(qs, "token", token);
         String full = path + "?" + qs;
 
-        String yy = md5(quote(full) + b + md5(String.valueOf(ms)) + "ooui");
+        // 与网页一致：encodeURIComponent(带参路径) + "_" + body + md5(毫秒时间戳) + "ooui"
+        String yy = md5(quote(full, true) + "_" + (b.length() > 0 ? b : "{}")
+                + md5(String.valueOf(ms)) + "ooui");
         String xsig = md5(sec + "I*7Cf%WZ#S&%1RlZJ&C2" + b);
 
         Map<String, String> h = Http.head();
@@ -906,11 +1026,16 @@ public final class Api {
 
     /** 等价于 Python 的 urllib.parse.quote(full)：保留 / 与 unreserved。 */
     private static String quote(String s) {
+        return quote(s, false);
+    }
+
+    /** js 为 true 时按 encodeURIComponent 处理（不保留 /）。 */
+    private static String quote(String s, boolean js) {
         StringBuilder sb = new StringBuilder();
         for (int i = 0; i < s.length(); i++) {
             char c = s.charAt(i);
             if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')
-                    || c == '-' || c == '_' || c == '.' || c == '~' || c == '/') {
+                    || c == '-' || c == '_' || c == '.' || c == '~' || (!js && c == '/')) {
                 sb.append(c);
             } else {
                 byte[] bs = String.valueOf(c).getBytes(java.nio.charset.StandardCharsets.UTF_8);
