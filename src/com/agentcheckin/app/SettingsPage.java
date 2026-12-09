@@ -157,23 +157,31 @@ public class SettingsPage {
         return Ui.icon(act, R.drawable.ic_chevron_right, t.onSurfaceVariant, 20);
     }
 
+    /** 列表行尾：当前方案的三色小样 + 箭头，一眼就能看出用的是哪套色。 */
     private View trailingDot() {
         LinearLayout row = Ui.row(act);
-        View dot = new View(act);
-        dot.setBackground(Ui.circle(t.primary));
-        row.addView(dot, new LinearLayout.LayoutParams(Ui.dp(12), Ui.dp(12)));
+        int[] colors = Theme.paletteSwatches(sp().getInt(Store.K_PALETTE, 0), t.dark);
+        for (int i = 0; i < colors.length; i++) {
+            View dot = new View(act);
+            dot.setBackground(Ui.roundStroke(colors[i], 6, Ui.alpha(t.onSurface, 0.18f), 0.8f));
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(Ui.dp(12), Ui.dp(12));
+            lp.leftMargin = Ui.dp(i == 0 ? 0 : 4);
+            row.addView(dot, lp);
+        }
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(Ui.dp(20), Ui.dp(20));
-        lp.leftMargin = Ui.dp(8);
+        lp.leftMargin = Ui.dp(10);
         row.addView(Ui.icon(act, R.drawable.ic_chevron_right, t.onSurfaceVariant, 20), lp);
         return row;
     }
 
     private void pickPalette() {
         String[] items = new String[Theme.PALETTES];
+        int[][] swatches = new int[Theme.PALETTES][];
         for (int i = 0; i < items.length; i++) {
             items[i] = Theme.paletteName(i);
+            swatches[i] = Theme.paletteSwatches(i, t.dark);
         }
-        Sheets.sheet(act, t, Lang.s("配色方案"), items, null, i -> {
+        Sheets.sheetSwatch(act, t, Lang.s("配色方案"), items, swatches, i -> {
             sp().edit().putInt(Store.K_PALETTE, i).apply();
             Theme.invalidate();
             if (cb != null) {

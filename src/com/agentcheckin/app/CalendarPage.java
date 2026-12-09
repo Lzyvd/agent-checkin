@@ -147,7 +147,8 @@ public class CalendarPage {
                 m = new HashMap<>();
                 byDay.put(d, m);
             }
-            m.put(o.optString("id", ""), o);
+            // 老记录没有实例键，退回平台 id；多账号时用 k 区分
+            m.put(o.optString("k", o.optString("id", "")), o);
             int st = o.optInt("st", Service.ST_NONE);
             if (st == Service.ST_OK || st == Service.ST_ALREADY) {
                 signedDays.add(d);
@@ -245,7 +246,7 @@ public class CalendarPage {
             Map<String, JSONObject> state = byDay.get(d);
             for (Service s : services) {
                 View dot = new View(act);
-                JSONObject hit = state == null ? null : state.get(s.id);
+                JSONObject hit = state == null ? null : state.get(s.key());
                 int color;
                 if (hit == null) {
                     color = Ui.alpha(t.outlineVariant, 0.55f);
@@ -311,7 +312,7 @@ public class CalendarPage {
 
         if (state != null) {
             for (Service s : services) {
-                JSONObject hit = state.get(s.id);
+                JSONObject hit = state.get(s.key());
                 if (hit == null) {
                     continue;
                 }
@@ -322,7 +323,8 @@ public class CalendarPage {
                 if (iconRes != 0) {
                     row.addView(Ui.image(act, iconRes, 22));
                 }
-                TextView nm = Ui.text(act, s.name, 12.5f, t.onSurface, false);
+                String label = s.slot().length() > 0 ? s.name + " · " + s.slot() : s.name;
+                TextView nm = Ui.text(act, label, 12.5f, t.onSurface, false);
                 LinearLayout.LayoutParams nlp = Ui.wrap();
                 nlp.leftMargin = Ui.dp(10);
                 row.addView(nm, nlp);
@@ -380,7 +382,7 @@ public class CalendarPage {
             panel.addView(tip);
         } else {
             for (Service s : services) {
-                JSONObject hit = state.get(s.id);
+                JSONObject hit = state.get(s.key());
                 if (hit == null) {
                     continue;
                 }

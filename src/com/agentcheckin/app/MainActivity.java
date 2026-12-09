@@ -21,8 +21,9 @@ import java.util.List;
 /** 单 Activity + 四个页面（首页 / 日历 / 记录 / 设置），底部 MD3 导航栏。 */
 public class MainActivity extends Activity implements HomePage.Callback, SettingsPage.Callback {
 
-    public static final String VERSION = "1.5.0";
+    public static final String VERSION = "1.7.0";
     private static final int REQ_WEB = 1001;
+    private static final int REQ_MANAGE = 1002;
     private static final int TABS = 4;
 
     private Theme t;
@@ -253,7 +254,7 @@ public class MainActivity extends Activity implements HomePage.Callback, Setting
             snack(Lang.s("正在签到中，请稍候"));
             return;
         }
-        if (!Store.hasCred(this, s.id)) {
+        if (!Store.hasCred(this, s.key())) {
             login(s);
             return;
         }
@@ -281,8 +282,22 @@ public class MainActivity extends Activity implements HomePage.Callback, Setting
     @Override
     public void login(Service s) {
         Intent it = new Intent(this, CheckinWebActivity.class);
-        it.putExtra(CheckinWebActivity.EXTRA_ID, s.id);
+        it.putExtra(CheckinWebActivity.EXTRA_ID, s.key());
         startActivityForResult(it, REQ_WEB);
+    }
+
+    @Override
+    public void addAccount() {
+        Accounts.addDialog(this, t, () -> {
+            if (home != null) {
+                home.reloadBottom();
+            }
+        });
+    }
+
+    @Override
+    public void manage() {
+        startActivityForResult(new Intent(this, ManageActivity.class), REQ_MANAGE);
     }
 
     private String doneText(Service s, int ok) {
@@ -300,7 +315,7 @@ public class MainActivity extends Activity implements HomePage.Callback, Setting
         final List<Service> todo = new ArrayList<>();
         int noLogin = 0;
         for (Service s : all) {
-            if (!Store.hasCred(this, s.id)) {
+            if (!Store.hasCred(this, s.key())) {
                 // 没登录的平台不参与一键签到，也不计入进度
                 noLogin++;
                 continue;
@@ -361,10 +376,10 @@ public class MainActivity extends Activity implements HomePage.Callback, Setting
         final long now = System.currentTimeMillis();
         final List<Service> todo = new ArrayList<>();
         for (Service s : Store.services(this)) {
-            if (!Store.hasCred(this, s.id)) {
+            if (!Store.hasCred(this, s.key())) {
                 continue;
             }
-            Profile p = Store.profile(this, s.id);
+            Profile p = Store.profile(this, s.key());
             if (p.ts > 0 && p.hasName() && now - p.ts < 10 * 60 * 1000L) {
                 continue;
             }
@@ -377,9 +392,9 @@ public class MainActivity extends Activity implements HomePage.Callback, Setting
         new Thread(() -> {
             boolean changed = false;
             for (Service s : todo) {
-                Profile p = Api.profile(s, Store.cred(this, s.id));
+                Profile p = Api.profile(s, Store.cred(this, s.key()));
                 if (!p.empty()) {
-                    Store.saveProfile(this, s.id, p);
+                    Store.saveProfile(this, s.key(), p);
                     changed = true;
                 }
             }
@@ -439,6 +454,14 @@ public class MainActivity extends Activity implements HomePage.Callback, Setting
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQ_MANAGE) {
+            // 管理页里可能删了账号，回来重新读一遍
+            if (home != null) {
+                home.reload();
+            }
+            refreshProfiles();
+            return;
+        }
         if (requestCode != REQ_WEB) {
             return;
         }
@@ -446,7 +469,7 @@ public class MainActivity extends Activity implements HomePage.Callback, Setting
             home.reload();
         }
         if (data != null && data.getBooleanExtra(CheckinWebActivity.EXTRA_AUTO, false)) {
-            Service s = Store.find(this, data.getStringExtra(CheckinWebActivity.EXTRA_ID));
+            Service s = Store.findByKey(this, data.getStringExtra(CheckinWebActivity.EXTRA_ID));
             if (s != null && !engine.isBusy()) {
                 checkin(s);
             }

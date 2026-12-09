@@ -183,11 +183,11 @@ public class CheckinEngine {
             visit(s);
         } else {
             pool.execute(() -> {
-                final Cred c = Store.cred(act, s.id);
+                final Cred c = Store.cred(act, s.key());
                 final Api.Out out = Api.run(s, c, true);
                 Profile p = Api.profile(s, c);
                 if (!p.empty()) {
-                    Store.saveProfile(act, s.id, p);
+                    Store.saveProfile(act, s.key(), p);
                 }
                 h.post(() -> {
                     if (!cancelled && current == s) {
@@ -228,7 +228,7 @@ public class CheckinEngine {
             if (cancelled || current != s) {
                 return;
             }
-            Profile p = Store.profile(act, s.id);
+            Profile p = Store.profile(act, s.key());
             if (name != null && name.length() > 0) {
                 p.name = name;
             }
@@ -238,7 +238,7 @@ public class CheckinEngine {
             }
             p.ts = System.currentTimeMillis();
             if (!p.empty()) {
-                Store.saveProfile(act, s.id, p);
+                Store.saveProfile(act, s.key(), p);
             }
             deliver(status, msg, earn);
         });
@@ -277,7 +277,7 @@ public class CheckinEngine {
         web.evaluateJavascript(Repo.PROFILE_JS, pv -> {
             JSONObject po = parse(pv);
             if (po != null) {
-                Profile p = Store.profile(act, s.id);
+                Profile p = Store.profile(act, s.key());
                 String nm = po.optString("name", "");
                 String cr = po.optString("credit", "");
                 if (nm.length() > 0) {
@@ -288,7 +288,7 @@ public class CheckinEngine {
                     p.unit = "积分";
                 }
                 p.ts = System.currentTimeMillis();
-                Store.saveProfile(act, s.id, p);
+                Store.saveProfile(act, s.key(), p);
             }
             verifyPage(s);
         });

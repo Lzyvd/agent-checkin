@@ -159,6 +159,13 @@ public final class Theme {
         return t;
     }
 
+    /** 配色选择器里的三色预览：主色、主色容器、次色。 */
+    public static int[] paletteSwatches(int index, boolean dark) {
+        int[][] table = dark ? DARK : LIGHT;
+        int[] p = table[Math.max(0, Math.min(table.length - 1, index))];
+        return new int[]{p[0], p[2], p[4]};
+    }
+
     /** 预览用的种子色，供配色选择器渲染色块。 */
     public static int paletteSeed(int index, boolean dark) {
         int[][] table = dark ? DARK : LIGHT;

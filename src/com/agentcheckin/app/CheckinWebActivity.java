@@ -56,7 +56,7 @@ public class CheckinWebActivity extends Activity {
         Theme.invalidate();
         t = Theme.get(this);
 
-        s = Store.find(this, getIntent().getStringExtra(EXTRA_ID));
+        s = Store.findByKey(this, getIntent().getStringExtra(EXTRA_ID));
         if (s == null) {
             finish();
             return;
@@ -74,10 +74,13 @@ public class CheckinWebActivity extends Activity {
 
         buildUi();
         web.loadUrl(s.loginUrl);
-        Cred old = Store.cred(this, s.id);
+        Cred old = Store.cred(this, s.key());
         if (old.valid()) {
             tip.setText(Lang.f("已保存过登录状态（%s）。重新登录后点「保存登录状态」即可覆盖。",
                     Store.prettyTime(old.ts)));
+        } else if (s.inst > 0) {
+            // 同一平台的第二个账号共用浏览器存储，必须真的登进去再保存
+            tip.setText(Lang.s("这是新增的账号，请先登录该账号再保存。"));
         }
     }
 
@@ -101,7 +104,8 @@ public class CheckinWebActivity extends Activity {
         }
 
         LinearLayout col = Ui.column(this);
-        TextView name = Ui.text(this, s.name, 15.5f, t.onSurface, true);
+        String title = s.slot().length() > 0 ? s.name + " · " + s.slot() : s.name;
+        TextView name = Ui.text(this, title, 15.5f, t.onSurface, true);
         TextView host = Ui.text(this, hostOf(s.loginUrl), 11, t.onSurfaceVariant, false);
         col.addView(name);
         col.addView(host);
@@ -169,7 +173,7 @@ public class CheckinWebActivity extends Activity {
                     return;
                 }
                 if (!saved && !busy) {
-                    Cred old = Store.cred(CheckinWebActivity.this, s.id);
+                    Cred old = Store.cred(CheckinWebActivity.this, s.key());
                     if (!old.valid()) {
                         tip.setText(Lang.s("还没保存过。登录成功后点右上角「保存」，之后就能一键签到。"));
                     }
@@ -254,7 +258,7 @@ public class CheckinWebActivity extends Activity {
             resetSave(Lang.s("还没读到登录状态：请先在页面里完成登录（扫码或手机号），再点保存。"));
             return;
         }
-        Store.saveCred(this, s.id, c);
+        Store.saveCred(this, s.key(), c);
         CookieManager.getInstance().flush();
         saved = true;
         h.postDelayed(this::runNow, 260);
@@ -316,7 +320,7 @@ public class CheckinWebActivity extends Activity {
             JSONObject m = parse(value);
             String token = m == null ? "" : m.optString("token", "").trim();
             if (token.length() >= 16) {
-                Cred old = Store.cred(this, s.id);
+                Cred old = Store.cred(this, s.key());
                 if (token.equals(old.kv.optString("mm_token", ""))) {
                     return;
                 }
@@ -337,7 +341,7 @@ public class CheckinWebActivity extends Activity {
         mergeMinimax(c, m);
         String name = m.optString("name", "").trim();
         c.account = name.length() > 0 ? name : "";
-        Store.saveCred(this, s.id, c);
+        Store.saveCred(this, s.key(), c);
         CookieManager.getInstance().flush();
         saved = true;
         saveBtn.setEnabled(false);
@@ -383,12 +387,12 @@ public class CheckinWebActivity extends Activity {
         if (!autoCaptured) {
             tip.setText(Lang.s("已保存，正在签到…"));
         }
-        final Cred c = Store.cred(this, s.id);
+        final Cred c = Store.cred(this, s.key());
         new Thread(() -> {
             final Api.Out out = Api.run(s, c, true);
             Profile p = Api.profile(s, c);
             if (!p.empty()) {
-                Store.saveProfile(this, s.id, p);
+                Store.saveProfile(this, s.key(), p);
             }
             h.post(() -> {
                 s.lastStatus = out.status;
@@ -407,7 +411,7 @@ public class CheckinWebActivity extends Activity {
     private void doWebCheck() {
         tip.setText(Lang.s("正在签到…"));
         WebCheckin.start(web, true, (status, msg, name, credit, earn) -> {
-            Profile p = Store.profile(this, s.id);
+            Profile p = Store.profile(this, s.key());
             if (name != null && name.length() > 0) {
                 p.name = name;
             }
@@ -417,7 +421,7 @@ public class CheckinWebActivity extends Activity {
             }
             p.ts = System.currentTimeMillis();
             if (!p.empty()) {
-                Store.saveProfile(this, s.id, p);
+                Store.saveProfile(this, s.key(), p);
             }
             s.lastStatus = status;
             s.lastTime = System.currentTimeMillis();
@@ -432,7 +436,7 @@ public class CheckinWebActivity extends Activity {
 
     private void closeWithAuto(boolean auto) {
         Intent data = new Intent();
-        data.putExtra(EXTRA_ID, s.id);
+        data.putExtra(EXTRA_ID, s.key());
         data.putExtra(EXTRA_AUTO, auto);
         setResult(RESULT_OK, data);
         finish();
@@ -488,7 +492,7 @@ public class CheckinWebActivity extends Activity {
                 Sheets.alert(this, t, Lang.s("清除登录状态？"),
                         Lang.s("会删除已保存的 Cookie 快照，下次需要重新登录。"),
                         Lang.s("清除"), () -> {
-                            Store.clearCred(this, s.id);
+                            Store.clearCred(this, s.key());
                             s.lastStatus = Service.ST_NONE;
                             s.lastTime = 0L;
                             Store.updateService(this, s);

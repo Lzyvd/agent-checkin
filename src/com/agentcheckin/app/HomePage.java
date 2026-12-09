@@ -23,6 +23,12 @@ public class HomePage {
         void login(Service s);
 
         void batchCheckin();
+
+        /** 底部「增加账户」。 */
+        void addAccount();
+
+        /** 长按卡片进入账户管理页。 */
+        void manage();
     }
 
     private final Activity act;
@@ -95,15 +101,25 @@ public class HomePage {
         for (Service s : list) {
             body.addView(buildCard(s), withCard());
         }
+        LinearLayout.LayoutParams alp = Ui.match();
+        alp.topMargin = Ui.dp(2);
+        alp.bottomMargin = Ui.dp(12);
+        body.addView(buildAdd(), alp);
         body.addView(buildFooter());
         scroll.post(() -> scroll.scrollTo(0, keep));
+    }
+
+    /** 新增账号后重绘并滚到最底部，新卡片正好在眼前。 */
+    public void reloadBottom() {
+        reload();
+        scroll.post(() -> scroll.fullScroll(View.FOCUS_DOWN));
     }
 
     private View buildOverview(List<Service> list) {
         int logged = 0;
         int done = 0;
         for (Service s : list) {
-            if (!Store.hasCred(act, s.id)) {
+            if (!Store.hasCred(act, s.key())) {
                 continue;
             }
             logged++;
@@ -178,7 +194,7 @@ public class HomePage {
                 new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         int logged = 0;
         for (Service s : list) {
-            if (Store.hasCred(act, s.id)) {
+            if (Store.hasCred(act, s.key())) {
                 logged++;
             }
         }
@@ -204,7 +220,7 @@ public class HomePage {
             row.addView(Widgets.monoAvatar(act, t, s.mono, s.color, 44));
         }
 
-        Profile p = Store.profile(act, s.id);
+        Profile p = Store.profile(act, s.key());
 
         LinearLayout col = Ui.column(act);
 
@@ -213,11 +229,12 @@ public class HomePage {
         name.setEllipsize(android.text.TextUtils.TruncateAt.END);
         col.addView(name);
 
-        // 第二行：用户名（左） + 余额（右）。两者都没有就不占位。
-        if (p.hasName() || p.hasCredit()) {
+        // 第二行：用户名（左） + 余额（右）。多账号没昵称时退化为「账号 2」。
+        String who = p.hasName() ? p.name : s.slot();
+        if (who.length() > 0 || p.hasCredit()) {
             LinearLayout info = Ui.row(act);
-            if (p.hasName()) {
-                TextView acc = Ui.text(act, p.name, 12, t.onSurfaceVariant, false);
+            if (who.length() > 0) {
+                TextView acc = Ui.text(act, who, 12, t.onSurfaceVariant, false);
                 acc.setSingleLine(true);
                 acc.setEllipsize(android.text.TextUtils.TruncateAt.END);
                 info.addView(acc, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
@@ -240,7 +257,7 @@ public class HomePage {
         sub.setSingleLine(true);
         sub.setEllipsize(android.text.TextUtils.TruncateAt.END);
         LinearLayout.LayoutParams slp = Ui.match();
-        slp.topMargin = Ui.dp(p.hasName() || p.hasCredit() ? 2 : 4);
+        slp.topMargin = Ui.dp(who.length() > 0 || p.hasCredit() ? 2 : 4);
         col.addView(sub, slp);
         LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
         clp.leftMargin = Ui.dp(14);
@@ -260,7 +277,7 @@ public class HomePage {
             blp.leftMargin = Ui.dp(8);
             row.addView(box, blp);
         } else {
-            boolean logged = Store.hasCred(act, s.id);
+            boolean logged = Store.hasCred(act, s.key());
             TextView btn = Widgets.button(act, t, logged ? Lang.s("签到") : Lang.s("登录"),
                     logged ? Widgets.TONAL : Widgets.FILLED, true,
                     v -> {
@@ -278,6 +295,10 @@ public class HomePage {
 
         card.addView(row);
         card.setOnClickListener(v -> cb.login(s));
+        card.setOnLongClickListener(v -> {
+            cb.manage();
+            return true;
+        });
         return card;
     }
 
@@ -286,7 +307,7 @@ public class HomePage {
             String m = s.lastMsg != null && s.lastMsg.length() > 0 ? s.lastMsg : Lang.s("今日已签");
             return m + " · " + Store.prettyTime(s.lastTime);
         }
-        if (!Store.hasCred(act, s.id)) {
+        if (!Store.hasCred(act, s.key())) {
             return Lang.s("未登录 · 先点「登录」保存一次");
         }
         if (s.lastStatus == Service.ST_LOGIN) {
@@ -300,6 +321,28 @@ public class HomePage {
         return hint.length() > 0 ? hint : Lang.s("已登录，点「签到」领今日额度");
     }
 
+    /** 列表末尾的「增加账户」：虚线描边，和已添加的平台卡片区分开。 */
+    private View buildAdd() {
+        LinearLayout box = Ui.row(act);
+        box.setGravity(Gravity.CENTER);
+        Ui.pad(box, 16, 15, 16, 15);
+
+        android.graphics.drawable.GradientDrawable bg = new android.graphics.drawable.GradientDrawable();
+        bg.setCornerRadius(Ui.dp(18));
+        bg.setColor(0x00000000);
+        bg.setStroke(Math.max(1, Ui.dp(1.2f)), Ui.alpha(t.outline, 0.65f),
+                Ui.dp(5), Ui.dp(4));
+        box.setBackground(Ui.ripple(bg, Ui.alpha(t.primary, 0.10f)));
+
+        box.addView(Ui.icon(act, R.drawable.ic_add, t.primary, 20));
+        TextView tv = Ui.text(act, Lang.s("增加账户"), 14, t.primary, true);
+        LinearLayout.LayoutParams lp = Ui.wrap();
+        lp.leftMargin = Ui.dp(8);
+        box.addView(tv, lp);
+        box.setOnClickListener(v -> cb.addAccount());
+        return box;
+    }
+
     private LinearLayout.LayoutParams withCard() {
         LinearLayout.LayoutParams lp = Ui.match();
         lp.bottomMargin = Ui.dp(10);
@@ -309,9 +352,13 @@ public class HomePage {
     private View buildFooter() {
         LinearLayout f = Ui.column(act);
         f.setPadding(0, Ui.dp(18), 0, 0);
+        TextView tip = Ui.text(act, Lang.s("长按卡片可管理账户"), 11, t.onSurfaceVariant, false);
+        tip.setGravity(Gravity.CENTER);
+        f.addView(tip, Ui.match());
         TextView a = Ui.text(act, Lang.s("签到请求直接发往各平台官方域名，Cookie 只保存在本机。"),
                 11, t.onSurfaceVariant, false);
         a.setGravity(Gravity.CENTER);
+        a.setPadding(0, Ui.dp(5), 0, 0);
         f.addView(a, Ui.match());
         return f;
     }

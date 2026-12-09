@@ -255,6 +255,190 @@ public final class Sheets {
         }
     }
 
+    /** 三个小色点，用来在菜单里直观看到一套配色。 */
+    private static View swatchRow(Activity act, Theme t, int[] colors) {
+        LinearLayout row = Ui.row(act);
+        for (int i = 0; i < colors.length; i++) {
+            View dot = new View(act);
+            // 浅色底或纯白需要一圈细描边，否则在弹层背景上看不出边界
+            dot.setBackground(Ui.roundStroke(colors[i], 6, Ui.alpha(t.onSurface, 0.18f), 0.8f));
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(Ui.dp(12), Ui.dp(12));
+            lp.leftMargin = Ui.dp(i == 0 ? 0 : 5);
+            row.addView(dot, lp);
+        }
+        return row;
+    }
+
+    /** 带颜色预览的底部菜单：swatches[i] 是第 i 项的三个预览色。 */
+    public static Dialog sheetSwatch(Activity act, Theme t, String title, String[] items,
+                                     int[][] swatches, final OnPick cb) {
+        final ADialog d = new ADialog(act, R.style.DialogTheme);
+        LinearLayout panel = Ui.column(act);
+        panel.setBackground(Ui.roundTop(t.dark ? t.sHigh : t.sLow, 28));
+        Ui.pad(panel, 8, 12, 8, 12 + Ui.navBarHeight(act));
+
+        LinearLayout handle = new LinearLayout(act);
+        View bar = new View(act);
+        bar.setBackground(Ui.round(t.outlineVariant, 2));
+        handle.setGravity(Gravity.CENTER);
+        handle.addView(bar, new LinearLayout.LayoutParams(Ui.dp(32), Ui.dp(4)));
+        panel.addView(handle, Ui.matchH(20));
+
+        if (title != null) {
+            TextView tt = Ui.text(act, title, 16, t.onSurface, true);
+            tt.setPadding(Ui.dp(16), Ui.dp(8), Ui.dp(16), Ui.dp(8));
+            panel.addView(tt);
+        }
+
+        for (int i = 0; i < items.length; i++) {
+            final int idx = i;
+            LinearLayout row = Ui.row(act);
+            Ui.pad(row, 16, 14, 16, 14);
+            row.setBackground(Ui.ripple(Ui.round(0x00000000, 0), Ui.alpha(t.onSurface, 0.10f)));
+            TextView tv = Ui.text(act, items[i], 15, t.onSurface, false);
+            row.addView(tv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            if (swatches != null && idx < swatches.length && swatches[idx] != null) {
+                row.addView(swatchRow(act, t, swatches[idx]));
+            }
+            row.setOnClickListener(v -> {
+                if (d.host != null) {
+                    d.host.close();
+                }
+                if (cb != null) {
+                    cb.onPick(idx);
+                }
+            });
+            panel.addView(row);
+        }
+        panel.addView(new View(act), new LinearLayout.LayoutParams(1, Ui.dp(8)));
+
+        ScrollView sc = new ScrollView(act);
+        sc.setVerticalScrollBarEnabled(false);
+        sc.addView(panel);
+        d.setContentView(sc);
+        d.show();
+        window(act, d, 1f, Gravity.BOTTOM);
+        final Host host = new Host(d, sc, sc, true);
+        d.host = host;
+        sc.post(() -> Anim.sheetIn(sc, d.getWindow(), sc));
+        return d;
+    }
+
+    /**
+     * 单选 + 确定的底部菜单，用于「增加账户」选平台这类需要先选后确认的操作。
+     * subs 可为 null，用来在平台名下面写一行小字（例如已添加几个账号）。
+     */
+    public static Dialog picker(Activity act, Theme t, String title, String[] items, int[] icons,
+                                String[] subs, int preselect, final OnPick cb) {
+        final ADialog d = new ADialog(act, R.style.DialogTheme);
+        LinearLayout panel = Ui.column(act);
+        panel.setBackground(Ui.roundTop(t.dark ? t.sHigh : t.sLow, 28));
+        Ui.pad(panel, 8, 12, 8, 12 + Ui.navBarHeight(act));
+
+        LinearLayout handle = new LinearLayout(act);
+        View grip = new View(act);
+        grip.setBackground(Ui.round(t.outlineVariant, 2));
+        handle.setGravity(Gravity.CENTER);
+        handle.addView(grip, new LinearLayout.LayoutParams(Ui.dp(32), Ui.dp(4)));
+        panel.addView(handle, Ui.matchH(20));
+
+        if (title != null) {
+            TextView tt = Ui.text(act, title, 16, t.onSurface, true);
+            tt.setPadding(Ui.dp(16), Ui.dp(8), Ui.dp(16), Ui.dp(4));
+            panel.addView(tt);
+        }
+
+        final int[] sel = {Math.max(0, Math.min(items.length - 1, preselect))};
+        final View[] marks = new View[items.length];
+        final View[] fills = new View[items.length];
+        for (int i = 0; i < items.length; i++) {
+            final int idx = i;
+            LinearLayout row = Ui.row(act);
+            Ui.pad(row, 16, 12, 16, 12);
+            row.setBackground(Ui.ripple(Ui.round(0x00000000, 0), Ui.alpha(t.onSurface, 0.10f)));
+            if (icons != null && icons[i] != 0) {
+                android.widget.ImageView ic = Ui.image(act, icons[i], 30);
+                LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(Ui.dp(30), Ui.dp(30));
+                ilp.rightMargin = Ui.dp(14);
+                row.addView(ic, ilp);
+            }
+            LinearLayout col = Ui.column(act);
+            col.addView(Ui.text(act, items[i], 15, t.onSurface, false));
+            if (subs != null && i < subs.length && subs[i] != null && subs[i].length() > 0) {
+                TextView sub = Ui.text(act, subs[i], 11.5f, t.onSurfaceVariant, false);
+                sub.setPadding(0, Ui.dp(2), 0, 0);
+                col.addView(sub);
+            }
+            row.addView(col, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+            // 单选指示：外圈 + 内点，选中时换成主色
+            android.widget.FrameLayout mark = new android.widget.FrameLayout(act);
+            View ring = new View(act);
+            View fill = new View(act);
+            android.widget.FrameLayout.LayoutParams flp = new android.widget.FrameLayout.LayoutParams(
+                    Ui.dp(18), Ui.dp(18));
+            flp.gravity = Gravity.CENTER;
+            mark.addView(ring, flp);
+            android.widget.FrameLayout.LayoutParams dlp = new android.widget.FrameLayout.LayoutParams(
+                    Ui.dp(9), Ui.dp(9));
+            dlp.gravity = Gravity.CENTER;
+            mark.addView(fill, dlp);
+            LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(Ui.dp(18), Ui.dp(18));
+            mlp.leftMargin = Ui.dp(12);
+            row.addView(mark, mlp);
+            marks[i] = ring;
+            fills[i] = fill;
+
+            row.setOnClickListener(v -> {
+                sel[0] = idx;
+                for (int k = 0; k < marks.length; k++) {
+                    paintMark(t, marks[k], fills[k], k == sel[0]);
+                }
+            });
+            panel.addView(row);
+            paintMark(t, ring, fill, i == sel[0]);
+        }
+
+        LinearLayout bar = Ui.row(act);
+        bar.setGravity(Gravity.CENTER_VERTICAL | Gravity.END);
+        bar.setPadding(Ui.dp(12), Ui.dp(10), Ui.dp(12), Ui.dp(4));
+        bar.addView(Widgets.button(act, t, Lang.s("取消"), Widgets.TEXT, true, v -> {
+            if (d.host != null) {
+                d.host.close();
+            }
+        }));
+        TextView ok = Widgets.button(act, t, Lang.s("确定"), Widgets.FILLED, true, v -> {
+            final int pick = sel[0];
+            if (d.host != null) {
+                d.host.close();
+            }
+            if (cb != null) {
+                cb.onPick(pick);
+            }
+        });
+        LinearLayout.LayoutParams olp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, Ui.dp(40));
+        olp.leftMargin = Ui.dp(8);
+        bar.addView(ok, olp);
+        panel.addView(bar);
+
+        ScrollView sc = new ScrollView(act);
+        sc.setVerticalScrollBarEnabled(false);
+        sc.addView(panel);
+        d.setContentView(sc);
+        d.show();
+        window(act, d, 1f, Gravity.BOTTOM);
+        final Host host = new Host(d, sc, sc, true);
+        d.host = host;
+        sc.post(() -> Anim.sheetIn(sc, d.getWindow(), sc));
+        return d;
+    }
+
+    private static void paintMark(Theme t, View ring, View fill, boolean on) {
+        ring.setBackground(Ui.roundStroke(0x00000000, 9, on ? t.primary : t.outline, on ? 2 : 1.4f));
+        fill.setBackground(Ui.circle(on ? t.primary : 0x00000000));
+    }
+
     /** 底部弹层菜单。items 为文案，icons 可传 null。 */
     public static Dialog sheet(Activity act, Theme t, String title, String[] items, int[] icons,
                                final OnPick cb) {

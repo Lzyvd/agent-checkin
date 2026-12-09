@@ -277,6 +277,15 @@ public final class Repo {
         return "";
     }
 
+    /**
+     * 是否支持同一平台添加多个账号。
+     * WorkBuddy 的签到要在网页里跑，多个账号共用同一个 WebView 登录态，翻不了身，
+     * 所以只允许一个；其余平台按快照（Cookie + 页面存储令牌）发请求，可以并存。
+     */
+    public static boolean multiAccount(String id) {
+        return !"workbuddy".equals(id);
+    }
+
     private Repo() {
     }
 

@@ -26,6 +26,8 @@ public final class Store {
     private static final String K_HISTORY = "history";
     private static final String K_CRED = "cred_";
     private static final String K_PROF = "prof_";
+    /** 每个平台已经分配到的最大实例序号，删掉的号不回收。 */
+    private static final String K_SEQ = "seq_";
 
     private Store() {
     }
@@ -50,10 +52,9 @@ public final class Store {
         } catch (Exception e) {
             out.clear();
             out.addAll(Repo.defaults());
+            saveServices(c, out);
         }
-        if (out.isEmpty()) {
-            out.addAll(Repo.defaults());
-        }
+        // 注意：空列表是用户自己删空的，不再补回默认平台（否则删了又会长出来）
         return migrate(c, out);
     }
 
@@ -117,6 +118,18 @@ public final class Store {
             }
             e.apply();
         }
+        java.util.HashSet<String> seen = new java.util.HashSet<>();
+        for (Service s : keep) {
+            String k = s.key();
+            if (seen.contains(k)) {
+                // 理论上不会出现；万一存档被手工改出重复，往后顺延一个序号
+                do {
+                    s.inst++;
+                } while (seen.contains(s.key()));
+                changed = true;
+            }
+            seen.add(s.key());
+        }
         if (changed || !dropped.isEmpty() || keep.size() != list.size()) {
             saveServices(c, keep);
         }
@@ -134,12 +147,88 @@ public final class Store {
     public static void updateService(Context c, Service target) {
         List<Service> list = services(c);
         for (int i = 0; i < list.size(); i++) {
-            if (list.get(i).id.equals(target.id)) {
+            if (list.get(i).key().equals(target.key())) {
                 list.set(i, target);
                 break;
             }
         }
         saveServices(c, list);
+    }
+
+    /** 按唯一实例键查找（同一平台可能有多个账号，不能用 id 找）。 */
+    public static Service findByKey(Context c, String key) {
+        if (key == null) {
+            return null;
+        }
+        for (Service s : services(c)) {
+            if (s.key().equals(key)) {
+                return s;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * 给某个平台再加一个账号，追加到列表末尾。
+     * 序号只增不减：删掉的账号即使重新添加也会拿到新号，
+     * 免得新账号沿用旧号、跟历史记录里的同名条目混在一起。
+     */
+    public static Service addAccount(Context c, String platformId) {
+        Service base = null;
+        for (Service d : Repo.defaults()) {
+            if (d.id.equals(platformId)) {
+                base = d;
+                break;
+            }
+        }
+        if (base == null) {
+            return null;
+        }
+        List<Service> list = services(c);
+        int max = prefs(c).getInt(K_SEQ + platformId, -1);
+        for (Service s : list) {
+            if (s.id.equals(platformId)) {
+                max = Math.max(max, s.inst);
+            }
+        }
+        int inst = max + 1;
+        prefs(c).edit().putInt(K_SEQ + platformId, inst).apply();
+        Service s = base.copy();
+        s.inst = inst;
+        s.lastStatus = Service.ST_NONE;
+        s.lastTime = 0L;
+        s.lastMsg = "";
+        s.lastCredit = 0;
+        list.add(s);
+        saveServices(c, list);
+        return s;
+    }
+
+    /** 删除一个账号，连同它的登录凭据与资料；历史记录保留。 */
+    public static void removeAccount(Context c, String key) {
+        List<Service> list = services(c);
+        List<Service> next = new ArrayList<>();
+        for (Service s : list) {
+            if (!s.key().equals(key)) {
+                next.add(s);
+            }
+        }
+        if (next.size() == list.size()) {
+            return;
+        }
+        prefs(c).edit().remove(K_CRED + key).remove(K_PROF + key).apply();
+        saveServices(c, next);
+    }
+
+    /** 某个平台已经添加了几个账号。 */
+    public static int countOf(Context c, String platformId) {
+        int n = 0;
+        for (Service s : services(c)) {
+            if (s.id.equals(platformId)) {
+                n++;
+            }
+        }
+        return n;
     }
 
     public static Service find(Context c, String id) {
@@ -155,7 +244,7 @@ public final class Store {
     public static List<Service> signedIn(Context c) {
         List<Service> out = new ArrayList<>();
         for (Service s : services(c)) {
-            if (hasCred(c, s.id)) {
+            if (hasCred(c, s.key())) {
                 out.add(s);
             }
         }
@@ -200,10 +289,10 @@ public final class Store {
     }
 
     /** 退出登录后把「已签到」标记清掉，首页才会重新显示「登录」。 */
-    private static void resetStatus(Context c, String id) {
+    private static void resetStatus(Context c, String key) {
         List<Service> list = services(c);
         for (Service s : list) {
-            if (s.id.equals(id)) {
+            if (s.key().equals(key)) {
                 s.lastStatus = Service.ST_NONE;
                 s.lastTime = 0L;
                 s.lastMsg = "";
@@ -259,6 +348,10 @@ public final class Store {
             JSONObject o = new JSONObject();
             o.put("name", s.name);
             o.put("id", s.id);
+            if (s.inst > 0) {
+                o.put("k", s.key());
+                o.put("slot", s.inst + 1);
+            }
             o.put("t", System.currentTimeMillis());
             o.put("st", status);
             o.put("msg", msg == null ? "" : msg);

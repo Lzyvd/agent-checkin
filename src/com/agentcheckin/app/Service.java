@@ -12,7 +12,13 @@ public class Service {
     public static final int ST_LOGIN = 3;
     public static final int ST_FAIL = 4;
 
+    /** 平台标识：workbuddy / trae / qoder / minimax。同一个平台可以有多个账号。 */
     public String id;
+    /**
+     * 同一平台内的实例序号。0 是第一个账号，之后依次 1、2…
+     * 与 id 组合成唯一的存储键，凭据、资料、签到结果都按这个键分开存。
+     */
+    public int inst = 0;
     public String name;
     public String mono;
     public String tag;
@@ -48,6 +54,16 @@ public class Service {
         this.action = Repo.CLICK_JS;
     }
 
+    /** 唯一的实例键：首个账号仍是 id，保持与老存档兼容。 */
+    public String key() {
+        return inst <= 0 ? id : id + "#" + inst;
+    }
+
+    /** 第二个及以后的账号显示「账号 2」，方便在卡片上区分。 */
+    public String slot() {
+        return inst <= 0 ? "" : Lang.f("账号 %d", inst + 1);
+    }
+
     public boolean doneToday() {
         return (lastStatus == ST_OK || lastStatus == ST_ALREADY) && Store.isToday(lastTime);
     }
@@ -68,6 +84,7 @@ public class Service {
     public Service copy() {
         Service s = new Service();
         s.id = id;
+        s.inst = inst;
         s.name = name;
         s.mono = mono;
         s.tag = tag;
@@ -89,6 +106,7 @@ public class Service {
         JSONObject o = new JSONObject();
         try {
             o.put("id", id);
+            o.put("inst", inst);
             o.put("name", name);
             o.put("mono", mono);
             o.put("tag", tag);
@@ -111,6 +129,7 @@ public class Service {
     public static Service fromJson(JSONObject o) {
         Service s = new Service();
         s.id = o.optString("id", "");
+        s.inst = o.optInt("inst", 0);
         s.name = o.optString("name", "");
         s.mono = o.optString("mono", "");
         s.tag = o.optString("tag", "");
