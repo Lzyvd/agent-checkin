@@ -1,6 +1,6 @@
 package com.agentcheckin.app;
 
-import android.app.Activity;
+import android.content.Context;
 import android.os.Handler;
 import android.os.Looper;
 import android.view.ViewGroup;
@@ -32,7 +32,7 @@ public class CheckinEngine {
         void onDone(int okCount, int total);
     }
 
-    private final Activity act;
+    private final Context act;
     private final WebView web;
     private final Handler h = new Handler(Looper.getMainLooper());
     private final ExecutorService pool = Executors.newSingleThreadExecutor();
@@ -49,7 +49,7 @@ public class CheckinEngine {
     private boolean webRan;
     private boolean cancelled;
 
-    public CheckinEngine(Activity act) {
+    public CheckinEngine(Context act) {
         this.act = act;
         this.web = new WebView(act);
         WebSettings s = web.getSettings();

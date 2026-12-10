@@ -8,9 +8,9 @@
   <img src="https://raw.githubusercontent.com/Lzyvd/agent-checkin/main/docs/screenshot-home.png" width="320" alt="首页：今日进度、全部平台列表与一键签到">
 </p>
 
-`Android 8.0+` · `175 KB` · `Material Design 3` · `三语` · `GPL-3.0`
+`Android 8.0+` · `183 KB` · `Material Design 3` · `三语` · `GPL-3.0`
 
-- **包名**：`com.agentcheckin.app` ｜ **版本**：1.11.0 (12)
+- **包名**：`com.agentcheckin.app` ｜ **版本**：1.12.0 (13)
 - **依赖**：零第三方库，不接任何服务端
 
 ---
@@ -39,19 +39,35 @@
 
 ## 安装
 
-下载 `Agent-Checkin-1.11.0.apk` 传到手机点开安装，或：
+下载 `Agent-Checkin-1.12.0.apk` 传到手机点开安装，或：
 
 ```bash
-adb install -r Agent-Checkin-1.11.0.apk
+adb install -r Agent-Checkin-1.12.0.apk
 ```
 
-使用本地自签名证书（`CN=Agent Checkin`），安装时提示「未知来源」属正常。签名与 1.10.0 一致，可直接覆盖安装，账号与登录态都不丢。
+使用本地自签名证书（`CN=Agent Checkin`），安装时提示「未知来源」属正常。签名与之前版本一致，可直接覆盖安装，账号与登录态都不丢。
 
 ## 三步完成一次签到
 
 1. 首页点平台卡片 → 在内嵌页面用账号密码 / 手机号登录（WebView 唤起不了微信、QQ 授权）。
 2. 登录成功后点右上角「保存」。
 3. 回首页点「签到」，或直接点底部「一键签到」把所有账号跑一遍，几秒出结果。
+
+## 自动签到
+
+设置里打开「定时自动签到」，每天到点由后台跑一遍已登录的账号，跑完推一条通知：
+
+| 设置项 | 作用 |
+|---|---|
+| **签到时间** | 几点几分跑（默认 08:30）。当天错过了不补跑，第二天照常 |
+| **签到完成通知** | 跑完推一条「x/y 个平台已签到」，可单独关 |
+| **签到提醒** | 另一个时间（默认 09:30）检查一次，还有没签的才提醒，全签完不打扰 |
+| **开机自启动** | 重启后补排闹钟、拉起后台服务。只用于自动签到，可以不开启 |
+| **后台常驻** | 常驻一条低优先级通知保活，到点更准时。同样只用于自动签到，可以不开启 |
+
+通知需要一个总开关：Android 13 及以上首次开启会弹系统授权，之后可以在设置里分别关掉「完成」和「提醒」。
+
+> 两条闹钟都是「单次 + 触发后重排下一次」，比 `setRepeating` 省电。没有精确闹钟权限时自动退化为 `setAndAllowWhileIdle`，可能晚几分钟，但一定会响。
 
 ## Trae 的设备号
 
@@ -66,6 +82,7 @@ Trae 的领积分接口会校验 `x-device-id`，只认「装了 Trae 客户端�
 
 - 接口来自各平台网页与客户端，**不是官方开放 API**，平台改版就可能失效，失效时提 Issue。
 - Trae 的设备号要自己取一次；同一个设备号当天第二个账号去领，容易被 9074 挡下。
+- 后台自动签到里，网页型平台（WorkBuddy）要跑 WebView，部分系统会限制后台渲染，可能失败；直连接口的平台不受影响。
 - 只做登录 ＋ 签到，不代刷、不改数据、不绕过任何付费。
 - 登录态存在本机，换手机或清数据要重新登录。
 
@@ -78,7 +95,7 @@ git clone https://github.com/Lzyvd/agent-checkin.git
 cd agent-checkin
 export ANDROID_HOME=/path/to/android-sdk   # 需 build-tools;34.0.0、platforms;android-34
 ./build.sh
-# 产物：build/Agent-Checkin-1.11.0.apk
+# 产物：build/Agent-Checkin-1.12.0.apk
 ```
 
 首次构建会自动生成本地签名密钥 `release.jks`（已被 `.gitignore` 忽略）。自己构建的包签名与 Release 不同，**不能覆盖安装**，需先卸载旧版。

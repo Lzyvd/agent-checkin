@@ -2,6 +2,9 @@ package com.agentcheckin.app;
 
 import android.app.Activity;
 import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.os.Build;
+import android.os.SystemClock;
 import android.graphics.drawable.ColorDrawable;
 import android.os.Bundle;
 import android.os.Handler;
@@ -21,9 +24,10 @@ import java.util.List;
 /** 单 Activity + 四个页面（首页 / 日历 / 记录 / 设置），底部 MD3 导航栏。 */
 public class MainActivity extends Activity implements HomePage.Callback, SettingsPage.Callback {
 
-    public static final String VERSION = "1.11.0";
+    public static final String VERSION = "1.12.0";
     private static final int REQ_WEB = 1001;
     private static final int REQ_MANAGE = 1002;
+    private static final int REQ_NOTIF = 1003;
     private static final int TABS = 4;
 
     private Theme t;
@@ -39,6 +43,7 @@ public class MainActivity extends Activity implements HomePage.Callback, Setting
     private int lastNav = -1;
     private boolean batchRunning;
     private boolean profiling;
+    private long lastBack;
 
     private final Handler h = new Handler(Looper.getMainLooper());
     private final LinearLayout[] pills = new LinearLayout[TABS];
@@ -69,6 +74,9 @@ public class MainActivity extends Activity implements HomePage.Callback, Setting
         Lang.init(this);
         Theme.invalidate();
         t = Theme.get(this);
+
+        Notify.ensure(this);
+        Auto.schedule(this);
 
         applyBars();
         buildRoot();
@@ -319,6 +327,10 @@ public class MainActivity extends Activity implements HomePage.Callback, Setting
 
     @Override
     public void batchCheckin() {
+        if (AutoService.RUNNING) {
+            snack(Lang.s("后台正在自动签到，请稍候"));
+            return;
+        }
         if (batchRunning || engine.isBusy()) {
             snack(Lang.s("正在签到中，请稍候"));
             return;
@@ -424,12 +436,114 @@ public class MainActivity extends Activity implements HomePage.Callback, Setting
 
     @Override
     public void onChange() {
-        recreate();
+        // 等弹层退场动画结束、窗口真的关掉之后再重建，避免在动画中途销毁 Activity
+        h.postDelayed(this::rebuildUi, 80);
     }
 
     @Override
     public void toast(String msg) {
         snack(msg);
+    }
+
+    @Override
+    public void onSettingsChanged() {
+        Auto.schedule(this);
+    }
+
+    @Override
+    public void requestNotifyPermission() {
+        if (Build.VERSION.SDK_INT >= 33
+                && checkSelfPermission("android.permission.POST_NOTIFICATIONS")
+                != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, REQ_NOTIF);
+            return;
+        }
+        if (!Notify.allowed(this)) {
+            // 权限给了但系统里把通知开关关了，只能去系统的应用通知设置页
+            try {
+                Intent it = new Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS);
+                it.putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, getPackageName());
+                startActivity(it);
+            } catch (Exception ignored) {
+            }
+            snack(Lang.s("请在系统设置里允许通知"));
+            return;
+        }
+        Store.prefs(this).edit().putBoolean(Store.K_NOTIFY_ON, true).apply();
+        snack(Lang.s("通知已开启"));
+        if (tab == 3) {
+            rebuildUi();
+        }
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        if (requestCode == REQ_NOTIF) {
+            boolean ok = grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED;
+            Store.prefs(this).edit().putBoolean(Store.K_NOTIFY_ON, ok).apply();
+            if (ok) {
+                Notify.ensure(this);
+                snack(Lang.s("通知已开启"));
+            } else {
+                snack(Lang.s("没有通知权限，签到提醒与完成通知都不会显示"));
+            }
+            if (tab == 3) {
+                rebuildUi();
+            }
+            return;
+        }
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+    }
+
+    /**
+     * 原地重建界面：换配色 / 换语言 / 改完设置后调用。
+     *
+     * <p>以前这里用 recreate()，如果是在弹层的点击回调里调用，窗口还在播退场动画，
+     * Activity 先被销毁，Dialog 的窗口就成了野指针，表现是切配色必闪退。
+     * 改成同一 Activity 内重建视图树，窗口和 Token 都不换，动画也能正常收尾。
+     */
+    private void rebuildUi() {
+        if (isFinishing() || isDestroyed()) {
+            return;
+        }
+        final int keep = tab < 0 ? 0 : tab;
+        if (engine != null) {
+            engine.destroy();
+            engine = null;
+        }
+        snack = null;
+        home = null;
+        currentView = null;
+        fab = null;
+        lastNav = -1;
+        for (int i = 0; i < TABS; i++) {
+            pills[i] = null;
+            icons[i] = null;
+            labels[i] = null;
+        }
+        Theme.invalidate();
+        t = Theme.get(this);
+        applyBars();
+        if (root != null) {
+            root.removeAllViews();
+        }
+        buildRoot();
+        selectTab(keep);
+    }
+
+    @Override
+    public void onBackPressed() {
+        if (tab != 0) {
+            selectTab(0);
+            return;
+        }
+        long now = SystemClock.elapsedRealtime();
+        if (now - lastBack < 2000) {
+            super.onBackPressed();
+            return;
+        }
+        lastBack = now;
+        snack(Lang.s("再按一次退出"));
     }
 
     // ---------- 杂项 ----------

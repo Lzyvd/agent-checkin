@@ -50,15 +50,35 @@ public final class Sheets {
         }
 
         void close() {
+            close(null);
+        }
+
+        /**
+         * 先播完退场动画再关窗，after 在窗口真正 dismiss 之后执行。
+         *
+         * <p>切换配色 / 语言时要重建界面，如果在退场动画还在跑的时候重建，
+         * Dialog 的窗口会在动画中途被销毁，直接崩在 WindowManager 里。
+         * 所以所有「关掉弹层后还要干活」的回调都走这里，等窗真的没了再执行。
+         */
+        void close(final Runnable after) {
             if (closing) {
                 return;
             }
             closing = true;
             Window w = d.getWindow();
+            Runnable end = () -> {
+                try {
+                    d.dismiss();
+                } catch (Exception ignored) {
+                }
+                if (after != null) {
+                    after.run();
+                }
+            };
             if (bottom) {
-                Anim.sheetOut(panel, w, anchor, d::dismiss);
+                Anim.sheetOut(panel, w, anchor, end);
             } else {
-                Anim.dialogOut(panel, w, d::dismiss);
+                Anim.dialogOut(panel, w, end);
             }
         }
     }
@@ -123,20 +143,20 @@ public final class Sheets {
         bar.setPadding(0, Ui.dp(22), 0, 0);
 
         if (negLabel != null) {
-            bar.addView(Widgets.button(act, t, negLabel, Widgets.TEXT, true, v -> {
-                host.close();
-                if (onNeg != null) {
-                    onNeg.run();
-                }
-            }));
+            bar.addView(Widgets.button(act, t, negLabel, Widgets.TEXT, true, v ->
+                    host.close(() -> {
+                        if (onNeg != null) {
+                            onNeg.run();
+                        }
+                    })));
         }
         if (posLabel != null) {
-            TextView pos = Widgets.button(act, t, posLabel, Widgets.TEXT, true, v -> {
-                host.close();
-                if (onPos != null) {
-                    onPos.run();
-                }
-            });
+            TextView pos = Widgets.button(act, t, posLabel, Widgets.TEXT, true, v ->
+                    host.close(() -> {
+                        if (onPos != null) {
+                            onPos.run();
+                        }
+                    }));
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT, Ui.dp(40));
             lp.leftMargin = Ui.dp(8);
@@ -185,11 +205,12 @@ public final class Sheets {
         bar.setPadding(0, Ui.dp(22), 0, 0);
         bar.addView(Widgets.button(act, t, Lang.s("取消"), Widgets.TEXT, true, v -> host.close()));
         TextView ok = Widgets.button(act, t, posLabel, Widgets.TEXT, true, v -> {
-            String s = et.getText().toString();
-            host.close();
-            if (onPos != null) {
-                onPos.onText(s);
-            }
+            final String text = et.getText().toString();
+            host.close(() -> {
+                if (onPos != null) {
+                    onPos.onText(text);
+                }
+            });
         });
         LinearLayout.LayoutParams lp2 = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, Ui.dp(40));
@@ -302,10 +323,11 @@ public final class Sheets {
             }
             row.setOnClickListener(v -> {
                 if (d.host != null) {
-                    d.host.close();
-                }
-                if (cb != null) {
-                    cb.onPick(idx);
+                    d.host.close(() -> {
+                        if (cb != null) {
+                            cb.onPick(idx);
+                        }
+                    });
                 }
             });
             panel.addView(row);
@@ -410,10 +432,11 @@ public final class Sheets {
         TextView ok = Widgets.button(act, t, Lang.s("确定"), Widgets.FILLED, true, v -> {
             final int pick = sel[0];
             if (d.host != null) {
-                d.host.close();
-            }
-            if (cb != null) {
-                cb.onPick(pick);
+                d.host.close(() -> {
+                    if (cb != null) {
+                        cb.onPick(pick);
+                    }
+                });
             }
         });
         LinearLayout.LayoutParams olp = new LinearLayout.LayoutParams(
@@ -487,10 +510,11 @@ public final class Sheets {
             }
             row.setOnClickListener(v -> {
                 if (d.host != null) {
-                    d.host.close();
-                }
-                if (cb != null) {
-                    cb.onPick(idx);
+                    d.host.close(() -> {
+                        if (cb != null) {
+                            cb.onPick(idx);
+                        }
+                    });
                 }
             });
             panel.addView(row);
@@ -549,12 +573,13 @@ public final class Sheets {
             TextView tv = Ui.text(act, items[i], 15, t.onSurface, false);
             row.addView(tv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
             row.setOnClickListener(v -> {
-                // 立刻开始收起，回调紧接着执行，避免等待动画结束才有反应
+                // 先收起，等窗真的关掉再回调：回调里可能会重建界面
                 if (d.host != null) {
-                    d.host.close();
-                }
-                if (cb != null) {
-                    cb.onPick(idx);
+                    d.host.close(() -> {
+                        if (cb != null) {
+                            cb.onPick(idx);
+                        }
+                    });
                 }
             });
             panel.addView(row);

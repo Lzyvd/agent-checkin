@@ -1,6 +1,8 @@
 package com.agentcheckin.app;
 
 import android.app.Activity;
+import android.app.NotificationManager;
+import android.app.TimePickerDialog;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.net.Uri;
@@ -20,6 +22,12 @@ public class SettingsPage {
         void onChange();
 
         void toast(String msg);
+
+        /** 申请通知权限（Android 13+ 需要运行时授权）。 */
+        void requestNotifyPermission();
+
+        /** 自动化相关的开关变了，需要重排闹钟 / 起停服务。 */
+        void onSettingsChanged();
     }
 
     private final Activity act;
@@ -92,6 +100,12 @@ public class SettingsPage {
                 Lang.s("板块切换、翻月与弹层"), asw, null));
         body.addView(group(Lang.s("外观"), look));
 
+        // 通知
+        body.addView(group(Lang.s("通知"), notifyGroup()));
+
+        // 自动签到
+        body.addView(group(Lang.s("自动签到"), autoGroup()));
+
         // 签到
         LinearLayout engine = Ui.column(act);
         engine.addView(Widgets.listItem(act, t, R.drawable.ic_list_check, Lang.s("一键签到间隔"),
@@ -142,6 +156,117 @@ public class SettingsPage {
         foot.setLineSpacing(Ui.dp(4), 1f);
         foot.setPadding(Ui.dp(6), Ui.dp(4), Ui.dp(6), 0);
         body.addView(foot);
+    }
+
+
+    // ---------- 通知 ----------
+
+    private LinearLayout notifyGroup() {
+        LinearLayout box = Ui.column(act);
+        final boolean sys = Notify.allowed(act);
+        final boolean master = sp().getBoolean(Store.K_NOTIFY_ON, true) && sys;
+
+        M3Switch ms = new M3Switch(act);
+        ms.setColors(t.primary, t.sHighest, t.outline, t.onPrimary, t.outline);
+        ms.setChecked(master, false);
+        ms.setOnClickListener(v -> toggleNotify());
+        box.addView(Widgets.listItem(act, t, R.drawable.ic_info, Lang.s("允许通知"),
+                sys ? Lang.s("签到完成与每日提醒") : Lang.s("未授予通知权限 · 点一下申请"),
+                ms, null));
+        box.addView(Widgets.divider(act, t));
+        box.addView(Widgets.listItem(act, t, R.drawable.ic_check_circle, Lang.s("签到完成通知"),
+                Lang.s("跑完后推一条结果，含成功数量"),
+                toggle(Store.K_NOTIFY_DONE, true, null), null));
+        box.addView(Widgets.divider(act, t));
+        box.addView(Widgets.listItem(act, t, R.drawable.ic_calendar, Lang.s("签到提醒"),
+                Lang.s("到点提醒还没签完的平台"),
+                toggle(Store.K_NOTIFY_REMIND, true, null), null));
+        box.addView(Widgets.divider(act, t));
+        box.addView(Widgets.listItem(act, t, R.drawable.ic_history, Lang.s("提醒时间"),
+                Auto.remindTime(act), chevron(),
+                v -> pickTime(Store.K_REMIND_TIME, Auto.remindTime(act))));
+        return box;
+    }
+
+    private void toggleNotify() {
+        if (!Notify.allowed(act)) {
+            if (cb != null) {
+                cb.requestNotifyPermission();
+            }
+            return;
+        }
+        boolean on = !sp().getBoolean(Store.K_NOTIFY_ON, true);
+        sp().edit().putBoolean(Store.K_NOTIFY_ON, on).apply();
+        if (!on) {
+            Notify.clear(act);
+        }
+        if (cb != null) {
+            cb.onSettingsChanged();
+            cb.toast(on ? Lang.s("通知已开启") : Lang.s("通知已关闭"));
+        }
+        build();
+    }
+
+    // ---------- 自动签到 ----------
+
+    private LinearLayout autoGroup() {
+        LinearLayout box = Ui.column(act);
+        box.addView(Widgets.listItem(act, t, R.drawable.ic_bolt, Lang.s("定时自动签到"),
+                Auto.on(act) ? Lang.f("每天 %s 自动跑一遍", Auto.time(act))
+                        : Lang.s("关闭时只能手动点签到"),
+                toggle(Store.K_AUTO_ON, false, null), null));
+        box.addView(Widgets.divider(act, t));
+        box.addView(Widgets.listItem(act, t, R.drawable.ic_history, Lang.s("签到时间"),
+                Auto.time(act), chevron(), v -> pickTime(Store.K_AUTO_TIME, Auto.time(act))));
+        box.addView(Widgets.divider(act, t));
+        box.addView(Widgets.listItem(act, t, R.drawable.ic_shield, Lang.s("开机自启动"),
+                Lang.s("重启后补排闹钟，只用于自动签到，可以不开启"),
+                toggle(Store.K_BOOT, false, this::applyService), null));
+        box.addView(Widgets.divider(act, t));
+        box.addView(Widgets.listItem(act, t, R.drawable.ic_motion, Lang.s("后台常驻"),
+                Lang.s("常驻一条低优先级通知，到点更准时；只用于自动签到，可以不开启"),
+                toggle(Store.K_RESIDENT, false, this::applyService), null));
+        return box;
+    }
+
+    /** 开关切换：写存储 → 追加动作 → 通知宿主重排闹钟 → 刷新本页。 */
+    private M3Switch toggle(final String key, boolean def, final Runnable after) {
+        M3Switch sw = new M3Switch(act);
+        sw.setColors(t.primary, t.sHighest, t.outline, t.onPrimary, t.outline);
+        sw.setChecked(sp().getBoolean(key, def), false);
+        sw.setOnClickListener(v -> {
+            M3Switch x = (M3Switch) v;
+            x.setChecked(!x.isChecked());
+            sp().edit().putBoolean(key, x.isChecked()).apply();
+            if (after != null) {
+                after.run();
+            }
+            if (cb != null) {
+                cb.onSettingsChanged();
+            }
+            build();
+        });
+        return sw;
+    }
+
+    private void applyService() {
+        if (Auto.resident(act) || Auto.boot(act)) {
+            Auto.start(act, AutoService.ACTION_KEEP);
+        } else {
+            act.stopService(new Intent(act, AutoService.class));
+        }
+    }
+
+    private void pickTime(final String key, String cur) {
+        int[] hm = Auto.parse(cur);
+        TimePickerDialog dlg = new TimePickerDialog(act, (view, h, m) -> {
+            sp().edit().putString(key, Auto.fmt(h, m)).apply();
+            if (cb != null) {
+                cb.onSettingsChanged();
+            }
+            build();
+        }, hm[0], hm[1], true);
+        dlg.show();
     }
 
     private View group(String title, LinearLayout card) {

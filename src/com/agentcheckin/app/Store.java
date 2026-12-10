@@ -21,6 +21,17 @@ public final class Store {
     public static final String K_ANIM = "anim";        // 界面动画
     public static final String K_GUIDED = "guided";    // 是否看过引导
 
+    // 通知
+    public static final String K_NOTIFY_ON = "notify_on";          // 通知总开关
+    public static final String K_NOTIFY_DONE = "notify_done";      // 签到完成通知
+    public static final String K_NOTIFY_REMIND = "notify_remind";  // 签到提醒
+    // 自动化
+    public static final String K_AUTO_ON = "auto_checkin";         // 定时自动签到
+    public static final String K_AUTO_TIME = "auto_time";          // "08:30"
+    public static final String K_REMIND_TIME = "remind_time";      // "09:30"
+    public static final String K_BOOT = "boot_start";              // 开机自启
+    public static final String K_RESIDENT = "resident";            // 后台常驻
+
     private static final String PREF = "agent_checkin";
     private static final String K_SERVICES = "services";
     private static final String K_HISTORY = "history";
