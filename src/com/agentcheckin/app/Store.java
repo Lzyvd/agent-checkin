@@ -25,6 +25,7 @@ public final class Store {
     public static final String K_NOTIFY_ON = "notify_on";          // 通知总开关
     public static final String K_NOTIFY_DONE = "notify_done";      // 签到完成通知
     public static final String K_NOTIFY_REMIND = "notify_remind";  // 签到提醒
+    public static final String K_NOTIFY_ASKED = "notify_asked";    // 是否已经主动申请过
     // 自动化
     public static final String K_AUTO_ON = "auto_checkin";         // 定时自动签到
     public static final String K_AUTO_TIME = "auto_time";          // "08:30"

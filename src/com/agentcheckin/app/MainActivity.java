@@ -82,6 +82,7 @@ public class MainActivity extends Activity implements HomePage.Callback, Setting
         buildRoot();
         selectTab(savedInstanceState == null ? 0 : savedInstanceState.getInt("tab", 0));
         maybeGuide();
+        askNotifyOnce();
     }
 
     @Override
@@ -242,6 +243,26 @@ public class MainActivity extends Activity implements HomePage.Callback, Setting
         }
     }
 
+    /** 首次启动主动申请一次通知权限（Android 13+），之后交给设置页里的开关。 */
+    private void askNotifyOnce() {
+        if (Build.VERSION.SDK_INT < 33) {
+            return;
+        }
+        if (checkSelfPermission("android.permission.POST_NOTIFICATIONS")
+                == PackageManager.PERMISSION_GRANTED) {
+            return;
+        }
+        if (Store.prefs(this).getBoolean(Store.K_NOTIFY_ASKED, false)) {
+            return;
+        }
+        Store.prefs(this).edit().putBoolean(Store.K_NOTIFY_ASKED, true).apply();
+        h.postDelayed(() -> {
+            if (!isFinishing() && !isDestroyed()) {
+                requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, REQ_NOTIF);
+            }
+        }, 700);
+    }
+
     private void maybeGuide() {
         if (Store.prefs(this).getBoolean(Store.K_GUIDED, false)) {
             return;
@@ -258,6 +279,10 @@ public class MainActivity extends Activity implements HomePage.Callback, Setting
 
     @Override
     public void checkin(Service s) {
+        if (AutoService.RUNNING) {
+            snack(Lang.s("后台正在自动签到，请稍候"));
+            return;
+        }
         if (engine.isBusy()) {
             snack(Lang.s("正在签到中，请稍候"));
             return;
