@@ -221,7 +221,7 @@ export ANDROID_HOME=/path/to/android-sdk   # 需 build-tools;34.0.0、platforms;
 # 产物：build/Agent-Checkin-1.11.0.apk
 ```
 
-首次构建会自动生成 `release.jks`（口令 `agentcheckin`），该文件已被 `.gitignore` 忽略，不会入库。
+首次构建会自动生成 `release.jks`（口令 `agentcheckin`），该文件已被 `.gitignore` 忽略，不会入库。你自己构建的包用的是新生成的密钥，签名与 Release 里的官方包不同，**不能覆盖安装**，需要先卸载旧版。
 
 源码结构：
 
