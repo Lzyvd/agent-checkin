@@ -4,6 +4,10 @@
 
 `Android 8.0+` · `175 KB` · `Material Design 3` · `三语` · `GPL-3.0`
 
+<p align="center">
+  <img src="docs/screenshot-home.png" width="320" alt="首页：今日进度、全部平台列表与一键签到">
+</p>
+
 - **包名**：`com.agentcheckin.app` ｜ **版本**：1.11.0 (12)
 - **支持系统**：Android 8.0 及以上（minSdk 26，targetSdk 34）
 - **依赖**：零第三方库，不接任何服务端
