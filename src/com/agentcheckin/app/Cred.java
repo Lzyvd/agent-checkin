@@ -20,7 +20,8 @@ public class Cred {
     }
 
     public boolean valid() {
-        return ts > 0 && (cookie.length() > 0 || kv.length() > 0);
+        // jar 是真正用来回填的 Cookie；只看 cookie/kv 会把「只存到域名 Cookie」的账号误判成未登录
+        return ts > 0 && (cookie.length() > 0 || kv.length() > 0 || jar.length() > 0);
     }
 
     public int ageDays() {

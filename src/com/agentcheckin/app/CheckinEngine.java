@@ -309,6 +309,8 @@ public class CheckinEngine {
                 return;
             }
             CookieJar.fill(c, urls);
+            // 其它平台已经登录过的也留着，跑完这个号不会把别的平台踢下线
+            CookieJar.fillOthers(act, s);
             CookieJar.flush();
             // setCookie 是异步写库的，稍等一下再发请求
             h.postDelayed(then, 80);

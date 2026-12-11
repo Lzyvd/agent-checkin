@@ -10,7 +10,7 @@
 
 `Android 8.0+` · `183 KB` · `Material Design 3` · `三语` · `GPL-3.0`
 
-- **包名**：`com.agentcheckin.app` ｜ **版本**：1.12.0 (13)
+- **包名**：`com.agentcheckin.app` ｜ **版本**：1.12.2 (15)
 - **依赖**：零第三方库，不接任何服务端
 
 ---
@@ -21,6 +21,8 @@
 
 - **添加**：首页拉到底点「增加账户」→ 选平台 → 在新开的空白页面里登录一次。
 - **隔离**：每个账号单独保存一份 Cookie（按域名分组）＋ `localStorage` / `sessionStorage` 快照 ＋ 页面令牌。打开哪个账号就整体替换成哪一份，先清空再铺，不会串号。
+- **平台之间互不干扰**：WorkBuddy、Trae、MiniMax 的登录态可以同时留在 WebView 里，切到一个平台不会把另一个踢下线（同一平台的多个账号仍然互斥，同名 Cookie 只能留一份）。
+- **登录态按域存档**：登录时页面跳过的 SSO 域（飞书、腾讯账号等）也会一起保存，切回来不用重新登录。
 - **独立记录**：昵称、积分、签到结果、日历、历史都按账号分开存，互不覆盖。
 - **批量**：底部「一键签到」按列表顺序把所有已登录账号跑一遍，某个号失败不影响后面的号。
 - **管理**：长按卡片进账户管理页，可重命名、删除，也能排序（手动 / 按平台 / 未签到优先 / 已签到优先 / 按拼音）。
@@ -39,10 +41,10 @@
 
 ## 安装
 
-下载 `Agent-Checkin-1.12.0.apk` 传到手机点开安装，或：
+下载 `Agent-Checkin-1.12.2.apk` 传到手机点开安装，或：
 
 ```bash
-adb install -r Agent-Checkin-1.12.0.apk
+adb install -r Agent-Checkin-1.12.2.apk
 ```
 
 使用本地自签名证书（`CN=Agent Checkin`），安装时提示「未知来源」属正常。签名与之前版本一致，可直接覆盖安装，账号与登录态都不丢。
@@ -95,7 +97,7 @@ git clone https://github.com/Lzyvd/agent-checkin.git
 cd agent-checkin
 export ANDROID_HOME=/path/to/android-sdk   # 需 build-tools;34.0.0、platforms;android-34
 ./build.sh
-# 产物：build/Agent-Checkin-1.12.0.apk
+# 产物：build/Agent-Checkin-1.12.2.apk
 ```
 
 首次构建会自动生成本地签名密钥 `release.jks`（已被 `.gitignore` 忽略）。自己构建的包签名与 Release 不同，**不能覆盖安装**，需先卸载旧版。

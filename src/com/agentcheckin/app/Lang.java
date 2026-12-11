@@ -491,6 +491,7 @@ public final class Lang {
             {"签到完成", "簽到完成", "Check-in complete"},
             {"后台正在自动签到，请稍候", "後台正在自動簽到，請稍候", "Auto check-in is running in the background, please wait"},
             {"请在系统设置里允许通知", "請在系統設定裡允許通知", "Allow notifications in system settings"},
+            {"这个登录方式要跳转到别的 App，内嵌页面打不开。请改用手机号 + 验证码登录。", "這個登入方式要跳轉到別的 App，內嵌頁面打不開。請改用手機號 + 驗證碼登入。", "This sign-in method needs to open another app, which cannot happen inside this page. Please use phone number + verification code instead."},
     };
 
     private Lang() {

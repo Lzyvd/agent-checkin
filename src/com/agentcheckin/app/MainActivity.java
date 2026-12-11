@@ -24,7 +24,7 @@ import java.util.List;
 /** 单 Activity + 四个页面（首页 / 日历 / 记录 / 设置），底部 MD3 导航栏。 */
 public class MainActivity extends Activity implements HomePage.Callback, SettingsPage.Callback {
 
-    public static final String VERSION = "1.12.0";
+    public static final String VERSION = "1.12.2";
     private static final int REQ_WEB = 1001;
     private static final int REQ_MANAGE = 1002;
     private static final int REQ_NOTIF = 1003;

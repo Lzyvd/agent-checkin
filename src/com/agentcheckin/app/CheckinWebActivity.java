@@ -62,6 +62,14 @@ public class CheckinWebActivity extends Activity {
     private final Runnable mmProbe = this::probeMm;
     /** 打开时读到的旧凭据，用来回填 Cookie 与页面存储。 */
     private Cred snap = new Cred();
+    /**
+     * 这次会话里页面跳过的所有域。
+     *
+     * <p>登录一般要跳到 SSO（account. / login. / 第三方认证），真正决定登录态的那几个
+     * Cookie 往往就挂在这些域上。以前保存时只按登录页那几个固定地址取，跳转域的
+     * Cookie 全漏了，切回这个账号就变成未登录。这里把走过的域都记下来，保存时一起抓。
+     */
+    private final LinkedHashSet<String> visited = new LinkedHashSet<>();
 
     @Override
     protected void onCreate(Bundle b) {
@@ -161,6 +169,38 @@ public class CheckinWebActivity extends Activity {
             public void onProgressChanged(WebView view, int p) {
                 bar.setVisibility(p >= 100 ? View.INVISIBLE : View.VISIBLE);
             }
+
+            /**
+             * 平台常把登录页放在 window.open 里（一键登录、OAuth 都是这个套路）。
+             * 不接管的话点下去没有任何反应，表现就是「登录按钮点不动」。
+             * 这里把新窗口的地址直接在当前 WebView 打开，登录流程就能继续往下走。
+             */
+            @Override
+            public boolean onCreateWindow(WebView view, boolean isDialog,
+                                          boolean isUserGesture, android.os.Message resultMsg) {
+                WebView.HitTestResult r = view.getHitTestResult();
+                String data = r == null ? null : r.getExtra();
+                if (data != null && data.startsWith("http")) {
+                    view.loadUrl(data);
+                    return false;
+                }
+                final WebView tmp = new WebView(view.getContext());
+                tmp.getSettings().setJavaScriptEnabled(true);
+                tmp.setWebViewClient(new WebViewClient() {
+                    @Override
+                    public boolean shouldOverrideUrlLoading(WebView v, String url) {
+                        if (url != null && url.startsWith("http")) {
+                            view.loadUrl(url);
+                        }
+                        tmp.destroy();
+                        return true;
+                    }
+                });
+                WebView.WebViewTransport tr = (WebView.WebViewTransport) resultMsg.obj;
+                tr.setWebView(tmp);
+                resultMsg.sendToTarget();
+                return true;
+            }
         });
 
         web.setWebViewClient(new WebViewClient() {
@@ -172,6 +212,24 @@ public class CheckinWebActivity extends Activity {
                     view.evaluateJavascript(Repo.HOOK_JS, null);
                 } catch (Exception ignored) {
                 }
+                String hv = Sessions.host(url);
+                if (hv.length() > 0) {
+                    visited.add(hv);
+                }
+            }
+
+            @Override
+            public boolean shouldOverrideUrlLoading(WebView view, String url) {
+                if (url != null && !url.startsWith("http")
+                        && !url.startsWith("about:") && !url.startsWith("javascript:")) {
+                    // weixin:// alipays:// mqqapi:// 这些在 WebView 里唤不起对应 App，
+                    // 不放行会直接报 ERR_UNKNOWN_URL_SCHEME，看着像「点了没反应」
+                    if (tip != null) {
+                        tip.setText(Lang.s("这个登录方式要跳转到别的 App，内嵌页面打不开。请改用手机号 + 验证码登录。"));
+                    }
+                    return true;
+                }
+                return false;
             }
 
             @Override
@@ -240,6 +298,8 @@ public class CheckinWebActivity extends Activity {
             if (!fresh) {
                 CookieJar.fill(snap, sessionUrls());
             }
+            // 别的平台已保存的登录态也铺回来，各平台域名不同，可以同时在线
+            CookieJar.fillOthers(CheckinWebActivity.this, s);
             CookieJar.flush();
             busy = false;
             if (saveBtn != null) {
@@ -288,7 +348,14 @@ public class CheckinWebActivity extends Activity {
      * 再加上主域与常见子域（SSO 一般挂在 account. 或 www. 上）。
      */
     private List<String> sessionUrls() {
-        return Sessions.urls(s.loginUrl, s.checkinUrl, s.apiHost);
+        LinkedHashSet<String> set = new LinkedHashSet<>(
+                Sessions.urls(s.loginUrl, s.checkinUrl, s.apiHost));
+        for (String h : visited) {
+            if (h.length() > 0) {
+                set.add("https://" + h + "/");
+            }
+        }
+        return new ArrayList<>(set);
     }
 
     private void save() {
@@ -334,7 +401,7 @@ public class CheckinWebActivity extends Activity {
         boolean mm = "minimax".equals(s.id);
         String dn = c.displayName();
         c.account = dn.length() > 0 ? dn : guessAccount(c);
-        boolean empty = c.cookie.length() == 0 && c.kv.length() == 0;
+        boolean empty = c.cookie.length() == 0 && c.kv.length() == 0 && c.jar.length() == 0;
         if (mm && c.kv.optString("mm_token", "").length() == 0) {
             // 没有令牌就一定签不了，不写「已登录」的假状态
             String url = web == null ? null : web.getUrl();

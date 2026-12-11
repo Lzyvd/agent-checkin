@@ -1,5 +1,6 @@
 package com.agentcheckin.app;
 
+import android.content.Context;
 import android.webkit.CookieManager;
 
 import org.json.JSONArray;
@@ -80,6 +81,31 @@ public final class CookieJar {
                 } catch (Exception ignored) {
                 }
             }
+        }
+    }
+
+    /**
+     * 清空之后，把「其它平台」已保存账号的 Cookie 一起铺回来。
+     *
+     * <p>WebView 的 Cookie 全局只有一份，之前每次打开页面都 removeAllCookies()，
+     * 结果三个平台只能有一个在线：切到 Trae，WorkBuddy 的会话就被清掉了。
+     * 它们的域名本来就不冲突，没有理由互相踢，这里把别家的那一份补回来。
+     *
+     * <p>同平台的其它账号不铺：Cookie 同名会互相覆盖，同平台仍然只能一个在线。
+     */
+    public static void fillOthers(Context c, Service cur) {
+        if (c == null || cur == null) {
+            return;
+        }
+        for (Service o : Store.services(c)) {
+            if (o.key().equals(cur.key()) || o.id.equals(cur.id)) {
+                continue;
+            }
+            Cred x = Store.cred(c, o.key());
+            if (x == null || !x.valid()) {
+                continue;
+            }
+            fill(x, Sessions.urls(o.loginUrl, o.checkinUrl, o.apiHost));
         }
     }
 
