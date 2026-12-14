@@ -34,6 +34,8 @@ public final class WebCheckin {
     public static void start(final WebView web, final boolean claim, final Cb cb) {
         final Handler h = new Handler(Looper.getMainLooper());
         try {
+            // 先挂 hook：页面自己发请求时会带上 Authorization，签到脚本才有令牌可用
+            web.evaluateJavascript(Repo.HOOK_JS, null);
             web.evaluateJavascript("try{window.__acr='';}catch(e){}", null);
             web.evaluateJavascript(Repo.wbScript(claim), null);
         } catch (Exception e) {

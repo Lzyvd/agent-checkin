@@ -6,6 +6,7 @@ import android.webkit.CookieManager;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 
@@ -68,20 +69,60 @@ public final class CookieJar {
                     continue;
                 }
                 try {
-                    cm.setCookie(u, v);
-                    any = true;
+                    // getCookie 返回的是 "a=1; b=2" 这种合并串，必须拆开逐条写
+                    for (String one : split(v)) {
+                        cm.setCookie(u, one + "; path=/");
+                        any = true;
+                    }
                 } catch (Exception ignored) {
                 }
             }
         }
         if (!any && c.cookie.length() > 0) {
+            List<String> one = split(c.cookie);
             for (String u : urls) {
                 try {
-                    cm.setCookie(u, c.cookie);
+                    for (String kv : one) {
+                        cm.setCookie(u, kv + "; path=/");
+                    }
                 } catch (Exception ignored) {
                 }
             }
         }
+    }
+
+    /**
+     * 把 {@code "a=1; b=2"} 拆成 {@code ["a=1", "b=2"]}。
+     *
+     * <p>{@link CookieManager#setCookie} 一次只认一个键值对：整串传进去时，
+     * 后面的键会被当成第一个 cookie 的值的一部分而丢掉。实测 WorkBuddy 的
+     * 会话 Cookie 排在网关路由 Cookie 之后，于是每次回填只剩 {@code tgw_l7_route}，
+     * 页面一直是未登录，签到接口返回 {@code invalid_token}。
+     */
+    public static List<String> split(String raw) {
+        List<String> out = new ArrayList<>();
+        if (raw == null || raw.length() == 0) {
+            return out;
+        }
+        for (String part : raw.split(";")) {
+            String one = part.trim();
+            if (one.length() == 0) {
+                continue;
+            }
+            int eq = one.indexOf('=');
+            if (eq <= 0) {
+                continue;
+            }
+            String k = one.substring(0, eq).trim().toLowerCase();
+            // 快照里不会有这些属性，防一手把属性当 cookie 写进去
+            if (k.equals("path") || k.equals("domain") || k.equals("expires")
+                    || k.equals("max-age") || k.equals("secure") || k.equals("httponly")
+                    || k.equals("samesite") || k.equals("priority")) {
+                continue;
+            }
+            out.add(one);
+        }
+        return out;
     }
 
     /**

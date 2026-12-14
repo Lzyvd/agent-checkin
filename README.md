@@ -8,9 +8,9 @@
   <img src="https://raw.githubusercontent.com/Lzyvd/agent-checkin/main/docs/screenshot-home.png" width="320" alt="首页：今日进度、全部平台列表与一键签到">
 </p>
 
-`Android 8.0+` · `183 KB` · `Material Design 3` · `三语` · `GPL-3.0`
+`Android 8.0+` · `187 KB` · `Material Design 3` · `三语` · `GPL-3.0`
 
-- **包名**：`com.agentcheckin.app` ｜ **版本**：1.12.2 (15)
+- **包名**：`com.agentcheckin.app` ｜ **版本**：1.12.3 (16)
 - **依赖**：零第三方库，不接任何服务端
 
 ---
@@ -41,10 +41,10 @@
 
 ## 安装
 
-下载 `Agent-Checkin-1.12.2.apk` 传到手机点开安装，或：
+下载 `Agent-Checkin-1.12.3.apk` 传到手机点开安装，或：
 
 ```bash
-adb install -r Agent-Checkin-1.12.2.apk
+adb install -r Agent-Checkin-1.12.3.apk
 ```
 
 使用本地自签名证书（`CN=Agent Checkin`），安装时提示「未知来源」属正常。签名与之前版本一致，可直接覆盖安装，账号与登录态都不丢。
@@ -97,7 +97,7 @@ git clone https://github.com/Lzyvd/agent-checkin.git
 cd agent-checkin
 export ANDROID_HOME=/path/to/android-sdk   # 需 build-tools;34.0.0、platforms;android-34
 ./build.sh
-# 产物：build/Agent-Checkin-1.12.2.apk
+# 产物：build/Agent-Checkin-1.12.3.apk
 ```
 
 首次构建会自动生成本地签名密钥 `release.jks`（已被 `.gitignore` 忽略）。自己构建的包签名与 Release 不同，**不能覆盖安装**，需先卸载旧版。
