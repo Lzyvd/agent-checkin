@@ -47,15 +47,21 @@ public class M3Switch extends View {
         float target = v ? 1f : 0f;
         if (anim != null) {
             anim.cancel();
+            anim = null;
         }
-        if (!animate) {
+        // 「界面动画」被关掉、或系统关闭了动画时直接到位
+        if (!animate || !Anim.on(getContext())) {
             pos = target;
             invalidate();
             return;
         }
+        if (Math.abs(pos - target) < 0.001f) {
+            invalidate();
+            return;
+        }
         anim = ValueAnimator.ofFloat(pos, target);
-        anim.setDuration(160);
-        anim.setInterpolator(new DecelerateInterpolator());
+        anim.setDuration(180);
+        anim.setInterpolator(new DecelerateInterpolator(1.6f));
         anim.addUpdateListener(a -> {
             pos = (float) a.getAnimatedValue();
             invalidate();

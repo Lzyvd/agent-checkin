@@ -102,9 +102,15 @@ public final class Api {
      * 所以这里按客户端 `_applyUgDeviceHeaders` 的样子把头带齐，被 9074 挡下时退避重试几次。
      */
     private static Out trae(Service s, Cred c, boolean claim) {
-        String token = c.find("Cloud-IDE-Token", "cloud-ide-token", "accessToken", "token");
+        String token = cleanTraeToken(c.find("Cloud-IDE-Token", "cloud-ide-token", "accessToken", "token"));
         if (token.length() == 0) {
-            token = c.anyToken();
+            token = cleanTraeToken(c.anyToken());
+        }
+        // 存档里的 JWT 放一小时左右就过期了，网页靠 Cookie 自动续期；
+        // 这里签之前先用 Cookie 换一张新的，否则第二天必然「登录已失效」。
+        String fresh = traeFreshToken(s, c);
+        if (fresh.length() > 0) {
+            token = fresh;
         }
 
         Http.R r = Http.req(s.apiHost + "/trae/api/v2/ug/checkin_credits/status",
@@ -112,12 +118,18 @@ public final class Api {
         if (r.code == -1) {
             return fail(Lang.f("网络不通：%s", r.body));
         }
+        // 401/403 要在解析响应体之前判：HttpURLConnection 遇到 401 时可能拿不到 body
+        if (r.code == 401 || r.code == 403) {
+            return login(token.length() == 0
+                    ? Lang.s("没读到 Trae 登录令牌，请回登录页重新登录并保存")
+                    : Lang.s("登录已失效，请重新登录 Trae"));
+        }
         JSONObject j = r.json();
         if (j == null) {
             return fail(Lang.f("接口返回异常（HTTP %s）", r.code));
         }
         int code = j.optInt("code", -1);
-        if (r.code == 401 || r.code == 403 || code == 1001) {
+        if (code == 1001) {
             return login(token.length() == 0
                     ? Lang.s("没读到 Trae 登录令牌，请回登录页重新登录并保存")
                     : Lang.s("登录已失效，请重新登录 Trae"));
@@ -181,6 +193,94 @@ public final class Api {
                     + "请在账户管理页设置设备号；只是高峰期排队的话稍后再试即可", tries));
         }
         return fail(j2.optString("message", Lang.s("领取失败")));
+    }
+
+    /**
+     * 用网页会话 Cookie 换一张新的 Cloud-IDE-JWT。
+     *
+     * <p>网页版（www.trae.cn/agent）每次加载都会 POST GetUserToken 拿短期令牌，
+     * 缓存在内存里，到期自动续。我们存的是登录那一刻的令牌，所以只能签一次；
+     * 之后接口返回 401，但网页本身仍处于登录态——用户看到的就是「明明没掉登录」。
+     *
+     * @return 新令牌；换不到返回空串（外层会退回存档里的旧令牌）
+     */
+    private static String traeFreshToken(Service s, Cred c) {
+        String cookie = traeCookie(c);
+        if (cookie.length() == 0) {
+            return "";
+        }
+        Map<String, String> h = Http.head();
+        h.put("Content-Type", "application/json");
+        h.put("X-User-Region", "CN");
+        h.put("Origin", "https://www.trae.cn");
+        h.put("Referer", "https://www.trae.cn/agent");
+        Http.R r = Http.req(s.apiHost + "/cloudide/api/v3/common/GetUserToken",
+                "POST", cookie, h, "{}");
+        if (r.code != 200) {
+            return "";
+        }
+        JSONObject j = r.json();
+        if (j == null) {
+            return "";
+        }
+        JSONObject res = j.optJSONObject("Result");
+        return cleanTraeToken(res == null ? "" : res.optString("Token", ""));
+    }
+
+    private static String cleanTraeToken(String t) {
+        if (t == null) {
+            return "";
+        }
+        String s = t.trim();
+        if (s.startsWith("Cloud-IDE-JWT ")) {
+            s = s.substring("Cloud-IDE-JWT ".length()).trim();
+        }
+        if (s.startsWith("Bearer ")) {
+            s = s.substring(7).trim();
+        }
+        return s;
+    }
+
+    /** 换令牌要用 www.trae.cn 那份 Cookie，没有就退回全部拼在一起。 */
+    private static String traeCookie(Cred c) {
+        java.util.LinkedHashSet<String> web = new java.util.LinkedHashSet<>();
+        java.util.LinkedHashSet<String> all = new java.util.LinkedHashSet<>();
+        if (c.jar != null) {
+            for (int i = 0; i < c.jar.length(); i++) {
+                JSONObject o = c.jar.optJSONObject(i);
+                if (o == null) {
+                    continue;
+                }
+                String v = o.optString("c", "");
+                if (v.length() == 0) {
+                    continue;
+                }
+                String host = Sessions.host(o.optString("u", ""));
+                boolean isWeb = "www.trae.cn".equals(host) || "trae.cn".equals(host);
+                for (String one : CookieJar.split(v)) {
+                    all.add(one);
+                    if (isWeb) {
+                        web.add(one);
+                    }
+                }
+            }
+        }
+        String pick = joinCookie(web.size() > 0 ? web : all);
+        if (pick.length() > 0) {
+            return pick;
+        }
+        return c.cookie == null ? "" : c.cookie;
+    }
+
+    private static String joinCookie(java.util.Collection<String> set) {
+        StringBuilder sb = new StringBuilder();
+        for (String x : set) {
+            if (sb.length() > 0) {
+                sb.append("; ");
+            }
+            sb.append(x);
+        }
+        return sb.toString();
     }
 
     /** 与客户端 `_applyUgDeviceHeaders` 对齐的请求头。 */

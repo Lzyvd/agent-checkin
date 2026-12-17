@@ -6,6 +6,8 @@ import android.app.TimePickerDialog;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.net.Uri;
+import android.os.Handler;
+import android.os.Looper;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
@@ -35,6 +37,8 @@ public class SettingsPage {
     private final Callback cb;
     private final View view;
     private final LinearLayout body;
+    private final Handler h = new Handler(Looper.getMainLooper());
+    private Runnable pendingBuild;
 
     public SettingsPage(Activity act, Theme t, Callback cb) {
         this.act = act;
@@ -67,6 +71,26 @@ public class SettingsPage {
 
     private SharedPreferences sp() {
         return Store.prefs(act);
+    }
+
+    /**
+     * 等开关的滑动动画跑完再重建整页。
+     *
+     * <p>以前点一下立刻 build()，视图树整个换掉，160ms 的滑块动画刚走一帧就没了，
+     * 所以看着是「啪」地跳过去。这里把重建往后挪一点，动画能完整播完，
+     * 重建后的新开关直接是终态，不会二次滑动。
+     */
+    private void rebuildSoon() {
+        if (pendingBuild != null) {
+            h.removeCallbacks(pendingBuild);
+        }
+        pendingBuild = () -> {
+            pendingBuild = null;
+            if (!act.isFinishing()) {
+                build();
+            }
+        };
+        h.postDelayed(pendingBuild, 200);
     }
 
     private void build() {
@@ -169,7 +193,7 @@ public class SettingsPage {
         M3Switch ms = new M3Switch(act);
         ms.setColors(t.primary, t.sHighest, t.outline, t.onPrimary, t.outline);
         ms.setChecked(master, false);
-        ms.setOnClickListener(v -> toggleNotify());
+        ms.setOnClickListener(v -> toggleNotify((M3Switch) v));
         box.addView(Widgets.listItem(act, t, R.drawable.ic_info, Lang.s("允许通知"),
                 sys ? Lang.s("签到完成与每日提醒") : Lang.s("未授予通知权限 · 点一下申请"),
                 ms, null));
@@ -188,7 +212,7 @@ public class SettingsPage {
         return box;
     }
 
-    private void toggleNotify() {
+    private void toggleNotify(M3Switch sw) {
         if (!Notify.allowed(act)) {
             if (cb != null) {
                 cb.requestNotifyPermission();
@@ -196,6 +220,7 @@ public class SettingsPage {
             return;
         }
         boolean on = !sp().getBoolean(Store.K_NOTIFY_ON, true);
+        sw.setChecked(on);
         sp().edit().putBoolean(Store.K_NOTIFY_ON, on).apply();
         if (!on) {
             Notify.clear(act);
@@ -204,7 +229,7 @@ public class SettingsPage {
             cb.onSettingsChanged();
             cb.toast(on ? Lang.s("通知已开启") : Lang.s("通知已关闭"));
         }
-        build();
+        rebuildSoon();
     }
 
     // ---------- 自动签到 ----------
@@ -244,7 +269,7 @@ public class SettingsPage {
             if (cb != null) {
                 cb.onSettingsChanged();
             }
-            build();
+            rebuildSoon();
         });
         return sw;
     }
