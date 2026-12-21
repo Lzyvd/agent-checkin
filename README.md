@@ -8,9 +8,9 @@
   <img src="https://raw.githubusercontent.com/Lzyvd/agent-checkin/main/docs/screenshot-home.png" width="320" alt="首页：今日进度、全部平台列表与一键签到">
 </p>
 
-`Android 8.0+` · `187 KB` · `Material Design 3` · `三语` · `GPL-3.0`
+`Android 8.0+` · `191 KB` · `Material Design 3` · `三语` · `GPL-3.0`
 
-- **包名**：`com.agentcheckin.app` ｜ **版本**：1.12.4 (17)
+- **包名**：`com.agentcheckin.app` ｜ **版本**：1.12.5 (18)
 - **依赖**：零第三方库，不接任何服务端
 
 ---
@@ -41,10 +41,10 @@
 
 ## 安装
 
-下载 `Agent-Checkin-1.12.4.apk` 传到手机点开安装，或：
+下载 `Agent-Checkin-1.12.5.apk` 传到手机点开安装，或：
 
 ```bash
-adb install -r Agent-Checkin-1.12.4.apk
+adb install -r Agent-Checkin-1.12.5.apk
 ```
 
 使用本地自签名证书（`CN=Agent Checkin`），安装时提示「未知来源」属正常。签名与之前版本一致，可直接覆盖安装，账号与登录态都不丢。
@@ -82,6 +82,15 @@ Trae 的领积分接口会校验 `x-device-id`，只认「装了 Trae 客户端�
 
 登录令牌（Cloud-IDE-JWT）只有一小时左右有效期，App 每次签到前都会用保存的网页 Cookie 换一张新的，所以只要网页端登录态还在，就不用反复重新登录。
 
+## 动效
+
+- 开关：按压有状态层扩散，滑块移动时轻微拉长；点一下直接播完，不再因为整页重建被截断。
+- 页面切换：左右方向感知的滑入滑出 + 列表项依次浮现；底部导航有选中胶囊弹出、图标与文字颜色渐变。
+- 弹层：居中对话框缩放回弹、底部菜单上滑、菜单项错开浮现；遮罩由透明渐变，退场播完才关窗。
+- 主题 / 配色 / 语言切换：重建后从中心圆形揭开（系统 `ViewAnimationUtils.createCircularReveal`）。
+- 按钮、卡片、左下角一键签到都有按压缩放回弹；提示条（snackbar）上滑淡入。
+- 设置里的「界面动画」可一键关闭全部动效，也会跟随系统的动画时长缩放。
+
 ## 已知限制
 
 - 接口来自各平台网页与客户端，**不是官方开放 API**，平台改版就可能失效，失效时提 Issue。
@@ -99,7 +108,7 @@ git clone https://github.com/Lzyvd/agent-checkin.git
 cd agent-checkin
 export ANDROID_HOME=/path/to/android-sdk   # 需 build-tools;34.0.0、platforms;android-34
 ./build.sh
-# 产物：build/Agent-Checkin-1.12.4.apk
+# 产物：build/Agent-Checkin-1.12.5.apk
 ```
 
 首次构建会自动生成本地签名密钥 `release.jks`（已被 `.gitignore` 忽略）。自己构建的包签名与 Release 不同，**不能覆盖安装**，需先卸载旧版。

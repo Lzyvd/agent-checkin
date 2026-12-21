@@ -6,8 +6,6 @@ import android.app.TimePickerDialog;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.net.Uri;
-import android.os.Handler;
-import android.os.Looper;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
@@ -37,8 +35,9 @@ public class SettingsPage {
     private final Callback cb;
     private final View view;
     private final LinearLayout body;
-    private final Handler h = new Handler(Looper.getMainLooper());
-    private Runnable pendingBuild;
+    private final ScrollView scroll;
+    /** 会随开关 / 选择变化的行副标题，局部更新用，不再整页重建。 */
+    private TextView autoSub, autoTimeSub, remindSub, delaySub;
 
     public SettingsPage(Activity act, Theme t, Callback cb) {
         this.act = act;
@@ -61,6 +60,7 @@ public class SettingsPage {
                 ViewGroup.LayoutParams.WRAP_CONTENT));
         root.addView(sc, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
+        this.scroll = sc;
         this.view = root;
         build();
     }
@@ -74,26 +74,17 @@ public class SettingsPage {
     }
 
     /**
-     * 等开关的滑动动画跑完再重建整页。
+     * 重排整页（主题 / 语言切换、外部状态变化时）。
      *
-     * <p>以前点一下立刻 build()，视图树整个换掉，160ms 的滑块动画刚走一帧就没了，
-     * 所以看着是「啪」地跳过去。这里把重建往后挪一点，动画能完整播完，
-     * 重建后的新开关直接是终态，不会二次滑动。
+     * <p>开关点击不再走这里：整页重建会把开关的滑动动画连视图一起删掉，
+     * 表现就是最后几帧卡住、关闭时像没动画。现在开关只更新受影响的副标题。
      */
-    private void rebuildSoon() {
-        if (pendingBuild != null) {
-            h.removeCallbacks(pendingBuild);
-        }
-        pendingBuild = () -> {
-            pendingBuild = null;
-            if (!act.isFinishing()) {
-                build();
-            }
-        };
-        h.postDelayed(pendingBuild, 200);
-    }
-
     private void build() {
+        final int keepY = scroll != null ? scroll.getScrollY() : 0;
+        autoSub = null;
+        autoTimeSub = null;
+        remindSub = null;
+        delaySub = null;
         body.removeAllViews();
 
         // 外观
@@ -114,10 +105,12 @@ public class SettingsPage {
         asw.setChecked(Anim.enabled(act), false);
         asw.setOnClickListener(v -> {
             M3Switch s = (M3Switch) v;
-            s.setChecked(!s.isChecked());
-            Anim.setEnabled(act, s.isChecked());
+            boolean on = !s.isChecked();
+            // 先改开关再改设置：否则「关闭 → 开启」时 setChecked 读到的还是关闭态，直接跳到终点
+            Anim.setEnabled(act, on);
+            s.setChecked(on);
             if (cb != null) {
-                cb.toast(s.isChecked() ? Lang.s("已开启动画") : Lang.s("已关闭动画"));
+                cb.toast(on ? Lang.s("已开启动画") : Lang.s("已关闭动画"));
             }
         });
         look.addView(Widgets.listItem(act, t, R.drawable.ic_motion, Lang.s("界面动画"),
@@ -132,8 +125,11 @@ public class SettingsPage {
 
         // 签到
         LinearLayout engine = Ui.column(act);
+        final TextView[] dsub = new TextView[1];
         engine.addView(Widgets.listItem(act, t, R.drawable.ic_list_check, Lang.s("一键签到间隔"),
-                Lang.f("%d 秒", sp().getInt(Store.K_DELAY, 2)), chevron(), v -> pickDelay()));
+                Lang.f("%d 秒", sp().getInt(Store.K_DELAY, 2)), chevron(),
+                v -> pickDelay(), dsub));
+        delaySub = dsub[0];
         engine.addView(Widgets.divider(act, t));
 
         M3Switch sw = new M3Switch(act);
@@ -180,6 +176,9 @@ public class SettingsPage {
         foot.setLineSpacing(Ui.dp(4), 1f);
         foot.setPadding(Ui.dp(6), Ui.dp(4), Ui.dp(6), 0);
         body.addView(foot);
+        if (keepY > 0) {
+            scroll.post(() -> scroll.scrollTo(0, keepY));
+        }
     }
 
 
@@ -206,9 +205,11 @@ public class SettingsPage {
                 Lang.s("到点提醒还没签完的平台"),
                 toggle(Store.K_NOTIFY_REMIND, true, null), null));
         box.addView(Widgets.divider(act, t));
+        final TextView[] rsub = new TextView[1];
         box.addView(Widgets.listItem(act, t, R.drawable.ic_history, Lang.s("提醒时间"),
                 Auto.remindTime(act), chevron(),
-                v -> pickTime(Store.K_REMIND_TIME, Auto.remindTime(act))));
+                v -> pickTime(Store.K_REMIND_TIME, Auto.remindTime(act)), rsub));
+        remindSub = rsub[0];
         return box;
     }
 
@@ -229,20 +230,21 @@ public class SettingsPage {
             cb.onSettingsChanged();
             cb.toast(on ? Lang.s("通知已开启") : Lang.s("通知已关闭"));
         }
-        rebuildSoon();
     }
 
     // ---------- 自动签到 ----------
 
     private LinearLayout autoGroup() {
         LinearLayout box = Ui.column(act);
+        final TextView[] asub = new TextView[1];
         box.addView(Widgets.listItem(act, t, R.drawable.ic_bolt, Lang.s("定时自动签到"),
-                Auto.on(act) ? Lang.f("每天 %s 自动跑一遍", Auto.time(act))
-                        : Lang.s("关闭时只能手动点签到"),
-                toggle(Store.K_AUTO_ON, false, null), null));
+                autoDesc(), toggle(Store.K_AUTO_ON, false, null), null, asub));
+        autoSub = asub[0];
         box.addView(Widgets.divider(act, t));
+        final TextView[] tsub = new TextView[1];
         box.addView(Widgets.listItem(act, t, R.drawable.ic_history, Lang.s("签到时间"),
-                Auto.time(act), chevron(), v -> pickTime(Store.K_AUTO_TIME, Auto.time(act))));
+                Auto.time(act), chevron(), v -> pickTime(Store.K_AUTO_TIME, Auto.time(act)), tsub));
+        autoTimeSub = tsub[0];
         box.addView(Widgets.divider(act, t));
         box.addView(Widgets.listItem(act, t, R.drawable.ic_shield, Lang.s("开机自启动"),
                 Lang.s("重启后补排闹钟，只用于自动签到，可以不开启"),
@@ -254,7 +256,12 @@ public class SettingsPage {
         return box;
     }
 
-    /** 开关切换：写存储 → 追加动作 → 通知宿主重排闹钟 → 刷新本页。 */
+    private String autoDesc() {
+        return Auto.on(act) ? Lang.f("每天 %s 自动跑一遍", Auto.time(act))
+                : Lang.s("关闭时只能手动点签到");
+    }
+
+    /** 开关切换：写存储 → 追加动作 → 通知宿主重排闹钟 → 局部刷新说明文字。 */
     private M3Switch toggle(final String key, boolean def, final Runnable after) {
         M3Switch sw = new M3Switch(act);
         sw.setColors(t.primary, t.sHighest, t.outline, t.onPrimary, t.outline);
@@ -269,7 +276,9 @@ public class SettingsPage {
             if (cb != null) {
                 cb.onSettingsChanged();
             }
-            rebuildSoon();
+            if (Store.K_AUTO_ON.equals(key) && autoSub != null) {
+                Anim.textSwap(autoSub, autoDesc());
+            }
         });
         return sw;
     }
@@ -289,7 +298,16 @@ public class SettingsPage {
             if (cb != null) {
                 cb.onSettingsChanged();
             }
-            build();
+            if (Store.K_AUTO_TIME.equals(key)) {
+                if (autoSub != null) {
+                    Anim.textSwap(autoSub, autoDesc());
+                }
+                if (autoTimeSub != null) {
+                    Anim.textSwap(autoTimeSub, Auto.time(act));
+                }
+            } else if (Store.K_REMIND_TIME.equals(key) && remindSub != null) {
+                Anim.textSwap(remindSub, Auto.remindTime(act));
+            }
         }, hm[0], hm[1], true);
         dlg.show();
     }
@@ -399,7 +417,9 @@ public class SettingsPage {
         String[] items = {Lang.s("1 秒（最快）"), Lang.s("2 秒"), Lang.s("3 秒"), Lang.s("5 秒（更稳）")};
         Sheets.sheet(act, t, Lang.s("每个平台之间的间隔"), items, null, i -> {
             sp().edit().putInt(Store.K_DELAY, vals[i]).apply();
-            build();
+            if (delaySub != null) {
+                Anim.textSwap(delaySub, Lang.f("%d 秒", vals[i]));
+            }
         });
     }
 

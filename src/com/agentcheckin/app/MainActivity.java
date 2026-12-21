@@ -24,7 +24,7 @@ import java.util.List;
 /** 单 Activity + 四个页面（首页 / 日历 / 记录 / 设置），底部 MD3 导航栏。 */
 public class MainActivity extends Activity implements HomePage.Callback, SettingsPage.Callback {
 
-    public static final String VERSION = "1.12.4";
+    public static final String VERSION = "1.12.5";
     private static final int REQ_WEB = 1001;
     private static final int REQ_MANAGE = 1002;
     private static final int REQ_NOTIF = 1003;
@@ -47,8 +47,11 @@ public class MainActivity extends Activity implements HomePage.Callback, Setting
 
     private final Handler h = new Handler(Looper.getMainLooper());
     private final LinearLayout[] pills = new LinearLayout[TABS];
+    private final View[] indicators = new View[TABS];
     private final ImageView[] icons = new ImageView[TABS];
     private final TextView[] labels = new TextView[TABS];
+    private final int[] iconTint = new int[TABS];
+    private final int[] labelTint = new int[TABS];
 
     private final Runnable snackHide = new Runnable() {
         @Override
@@ -58,7 +61,8 @@ public class MainActivity extends Activity implements HomePage.Callback, Setting
             if (v == null) {
                 return;
             }
-            v.animate().alpha(0f).translationY(Ui.dp(12)).setDuration(160)
+            v.animate().alpha(0f).translationY(Ui.dp(12)).setDuration(170)
+                    .setInterpolator(Anim.EASE_ACCEL)
                     .withEndAction(() -> {
                         if (body != null) {
                             body.removeView(v);
@@ -152,6 +156,7 @@ public class MainActivity extends Activity implements HomePage.Callback, Setting
         llp.leftMargin = Ui.dp(10);
         fabBox.addView(lbl, llp);
         fabBox.setOnClickListener(v -> batchCheckin());
+        Anim.press(fabBox, 0.94f);
         return fabBox;
     }
 
@@ -159,12 +164,23 @@ public class MainActivity extends Activity implements HomePage.Callback, Setting
         LinearLayout item = Ui.column(this);
         item.setGravity(Gravity.CENTER);
 
+        // 胶囊 = 透明水波纹底 + 可渐显的选中指示层 + 图标
         LinearLayout pill = new LinearLayout(this);
         pill.setGravity(Gravity.CENTER);
         pill.setBackground(Ui.ripple(0x00000000, 16, Ui.alpha(t.onSurface, 0.12f)));
         pill.setLayoutParams(new LinearLayout.LayoutParams(Ui.dp(64), Ui.dp(32)));
+
+        FrameLayout holder = new FrameLayout(this);
+        View ind = new View(this);
+        ind.setBackground(Ui.round(t.secondaryContainer, 16));
+        ind.setAlpha(0f);
+        ind.setVisibility(View.INVISIBLE);
+        holder.addView(ind, new FrameLayout.LayoutParams(Ui.dp(64), Ui.dp(32)));
         ImageView ic = Ui.icon(this, iconRes, t.onSurfaceVariant, 22);
-        pill.addView(ic);
+        FrameLayout.LayoutParams ilp = new FrameLayout.LayoutParams(Ui.dp(22), Ui.dp(22));
+        ilp.gravity = Gravity.CENTER;
+        holder.addView(ic, ilp);
+        pill.addView(holder, new LinearLayout.LayoutParams(Ui.dp(64), Ui.dp(32)));
         item.addView(pill);
 
         TextView lb = Ui.text(this, label, 11.5f, t.onSurfaceVariant, true);
@@ -175,24 +191,70 @@ public class MainActivity extends Activity implements HomePage.Callback, Setting
         item.setOnClickListener(v -> selectTab(index));
 
         pills[index] = pill;
+        indicators[index] = ind;
         icons[index] = ic;
         labels[index] = lb;
         return item;
     }
 
     private void updateNav() {
+        final boolean animate = lastNav >= 0 && lastNav != tab && Anim.on(this);
         for (int i = 0; i < TABS; i++) {
-            boolean on = i == tab;
-            if (pills[i] == null) {
+            final int idx = i;
+            boolean on = idx == tab;
+            if (pills[idx] == null) {
                 continue;
             }
-            pills[i].setBackground(Ui.ripple(on ? t.secondaryContainer : 0x00000000, 16,
-                    Ui.alpha(on ? t.onSecondaryContainer : t.onSurface, 0.14f)));
-            icons[i].setColorFilter(on ? t.onSecondaryContainer : t.onSurfaceVariant);
-            labels[i].setTextColor(on ? t.onSurface : t.onSurfaceVariant);
+            View ind = indicators[idx];
+            if (on) {
+                // 先取消旧动画再置可见：cancel 可能同步跑完上一段淡出动画的收尾
+                ind.animate().cancel();
+                ind.setVisibility(View.VISIBLE);
+                if (animate) {
+                    ind.setAlpha(0f);
+                    ind.setScaleX(0.55f);
+                    ind.setScaleY(0.55f);
+                    ind.animate().alpha(1f).scaleX(1f).scaleY(1f)
+                            .setDuration(260).setInterpolator(Anim.EASE_POP).start();
+                } else {
+                    ind.setAlpha(1f);
+                    ind.setScaleX(1f);
+                    ind.setScaleY(1f);
+                }
+            } else if (ind.getVisibility() == View.VISIBLE) {
+                ind.animate().cancel();
+                if (animate) {
+                    ind.animate().alpha(0f).scaleX(0.72f).scaleY(0.72f)
+                            .setDuration(150).setInterpolator(Anim.EASE_ACCEL)
+                            .withEndAction(() -> {
+                                if (tab != idx) {
+                                    ind.setVisibility(View.INVISIBLE);
+                                }
+                            }).start();
+                } else {
+                    ind.setAlpha(0f);
+                    ind.setVisibility(View.INVISIBLE);
+                }
+            }
+
+            int icTo = on ? t.onSecondaryContainer : t.onSurfaceVariant;
+            if (animate && iconTint[idx] != 0) {
+                Anim.tint(icons[idx], iconTint[idx], icTo, 200);
+            } else {
+                icons[idx].setColorFilter(icTo);
+            }
+            iconTint[idx] = icTo;
+
+            int txTo = on ? t.onSurface : t.onSurfaceVariant;
+            if (animate && labelTint[idx] != 0) {
+                Anim.tintText(labels[idx], labelTint[idx], txTo, 200);
+            } else {
+                labels[idx].setTextColor(txTo);
+            }
+            labelTint[idx] = txTo;
         }
         if (tab >= 0 && tab != lastNav && pills[tab] != null) {
-            Anim.pop(pills[tab]);
+            Anim.pop(icons[tab]);
             animLabel(labels[tab]);
         }
         lastNav = tab;
@@ -203,7 +265,7 @@ public class MainActivity extends Activity implements HomePage.Callback, Setting
             return;
         }
         v.setAlpha(0.3f);
-        v.animate().alpha(1f).setDuration(220).start();
+        v.animate().alpha(1f).setDuration(220).setInterpolator(Anim.EASE_DECEL).start();
     }
 
     private void selectTab(int i) {
@@ -212,6 +274,7 @@ public class MainActivity extends Activity implements HomePage.Callback, Setting
         }
         final View old = currentView;
         final boolean first = old == null;
+        final int oldTab = tab;
         tab = i;
         View v;
         if (i == 0) {
@@ -236,7 +299,7 @@ public class MainActivity extends Activity implements HomePage.Callback, Setting
         content.addView(v, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT));
         currentView = v;
-        Anim.tabIn(v, old);
+        Anim.tabIn(v, old, oldTab < 0 || oldTab == i ? 0 : (i > oldTab ? 1 : -1));
         updateNav();
         if (i == 0) {
             h.postDelayed(this::refreshProfiles, 300);
@@ -543,8 +606,11 @@ public class MainActivity extends Activity implements HomePage.Callback, Setting
         lastNav = -1;
         for (int i = 0; i < TABS; i++) {
             pills[i] = null;
+            indicators[i] = null;
             icons[i] = null;
             labels[i] = null;
+            iconTint[i] = 0;
+            labelTint[i] = 0;
         }
         Theme.invalidate();
         t = Theme.get(this);
@@ -554,6 +620,8 @@ public class MainActivity extends Activity implements HomePage.Callback, Setting
         }
         buildRoot();
         selectTab(keep);
+        // 换配色 / 换语言后，新界面从中心圆形揭开（系统 ViewAnimationUtils）
+        Anim.revealIn(root);
     }
 
     @Override
@@ -596,8 +664,8 @@ public class MainActivity extends Activity implements HomePage.Callback, Setting
 
         bar.setAlpha(0f);
         bar.setTranslationY(Ui.dp(18));
-        bar.animate().alpha(1f).translationY(0f).setDuration(180)
-                .setInterpolator(new DecelerateInterpolator()).start();
+        bar.animate().alpha(1f).translationY(0f).setDuration(200)
+                .setInterpolator(Anim.EASE_DECEL).start();
         snack = bar;
         h.postDelayed(snackHide, 3600);
     }

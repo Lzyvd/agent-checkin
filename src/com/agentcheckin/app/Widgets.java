@@ -58,6 +58,7 @@ public final class Widgets {
         v.setTextColor(fg);
         if (enabled && l != null) {
             v.setOnClickListener(l);
+            Anim.press(v, 0.95f);
         } else {
             v.setEnabled(false);
             if (style == FILLED) {
@@ -86,6 +87,7 @@ public final class Widgets {
         }
         if (l != null) {
             box.setOnClickListener(l);
+            Anim.press(box, 0.88f);
         }
         return box;
     }
@@ -118,6 +120,15 @@ public final class Widgets {
 
     public static LinearLayout listItem(Context c, Theme t, int iconRes, String title,
                                         String subtitle, View trailing, View.OnClickListener l) {
+        return listItem(c, t, iconRes, title, subtitle, trailing, l, null);
+    }
+
+    /**
+     * 同上；subOut 非空时把副标题 TextView 回传，调用方可直接改文案做过渡动画。
+     */
+    public static LinearLayout listItem(Context c, Theme t, int iconRes, String title,
+                                        String subtitle, View trailing, View.OnClickListener l,
+                                        TextView[] subOut) {
         LinearLayout row = new LinearLayout(c);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
@@ -142,6 +153,9 @@ public final class Widgets {
             TextView st = Ui.text(c, subtitle, 12, t.onSurfaceVariant, false);
             st.setPadding(0, Ui.dp(3), 0, 0);
             col.addView(st);
+            if (subOut != null && subOut.length > 0) {
+                subOut[0] = st;
+            }
         }
         row.addView(col, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 

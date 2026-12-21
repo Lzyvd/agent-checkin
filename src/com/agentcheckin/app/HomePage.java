@@ -295,6 +295,7 @@ public class HomePage {
 
         card.addView(row);
         card.setOnClickListener(v -> cb.login(s));
+        Anim.press(card, 0.985f);
         card.setOnLongClickListener(v -> {
             cb.manage();
             return true;
@@ -340,6 +341,7 @@ public class HomePage {
         lp.leftMargin = Ui.dp(8);
         box.addView(tv, lp);
         box.setOnClickListener(v -> cb.addAccount());
+        Anim.press(box, 0.97f);
         return box;
     }
 
@@ -370,6 +372,7 @@ public class HomePage {
         private float ratio;
         private final int trackColor;
         private final int indColor;
+        private android.animation.ValueAnimator anim;
 
         ProgressLine(Context c, int trackColor, int indColor) {
             super(c);
@@ -385,15 +388,28 @@ public class HomePage {
         /** 从当前进度过渡到新进度，切换页面或签到后不会突然跳一下。 */
         void animateTo(float target) {
             final float to = Math.max(0f, Math.min(1f, target));
+            if (anim != null) {
+                anim.cancel();
+                anim = null;
+            }
             if (!Anim.on(getContext())) {
                 setRatio(to);
                 return;
             }
-            android.animation.ValueAnimator a = android.animation.ValueAnimator.ofFloat(ratio, to);
-            a.setDuration(620);
-            a.setInterpolator(new android.view.animation.DecelerateInterpolator(1.5f));
-            a.addUpdateListener(x -> setRatio((float) x.getAnimatedValue()));
-            a.start();
+            anim = android.animation.ValueAnimator.ofFloat(ratio, to);
+            anim.setDuration(620);
+            anim.setInterpolator(Anim.EASE_DECEL);
+            anim.addUpdateListener(x -> setRatio((float) x.getAnimatedValue()));
+            anim.start();
+        }
+
+        @Override
+        protected void onDetachedFromWindow() {
+            if (anim != null) {
+                anim.cancel();
+                anim = null;
+            }
+            super.onDetachedFromWindow();
         }
 
         @Override
