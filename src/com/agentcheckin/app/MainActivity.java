@@ -24,7 +24,7 @@ import java.util.List;
 /** 单 Activity + 四个页面（首页 / 日历 / 记录 / 设置），底部 MD3 导航栏。 */
 public class MainActivity extends Activity implements HomePage.Callback, SettingsPage.Callback {
 
-    public static final String VERSION = "1.12.5";
+    public static final String VERSION = "1.12.6";
     private static final int REQ_WEB = 1001;
     private static final int REQ_MANAGE = 1002;
     private static final int REQ_NOTIF = 1003;
@@ -43,6 +43,7 @@ public class MainActivity extends Activity implements HomePage.Callback, Setting
     private int lastNav = -1;
     private boolean batchRunning;
     private boolean profiling;
+    private boolean waitingNotifySettings;
     private long lastBack;
 
     private final Handler h = new Handler(Looper.getMainLooper());
@@ -253,7 +254,7 @@ public class MainActivity extends Activity implements HomePage.Callback, Setting
             }
             labelTint[idx] = txTo;
         }
-        if (tab >= 0 && tab != lastNav && pills[tab] != null) {
+        if (tab >= 0 && lastNav >= 0 && tab != lastNav && pills[tab] != null) {
             Anim.pop(icons[tab]);
             animLabel(labels[tab]);
         }
@@ -513,6 +514,9 @@ public class MainActivity extends Activity implements HomePage.Callback, Setting
             final boolean c = changed;
             h.post(() -> {
                 profiling = false;
+                if (isFinishing() || isDestroyed()) {
+                    return;
+                }
                 if (c && home != null) {
                     home.reload();
                 }
@@ -551,6 +555,7 @@ public class MainActivity extends Activity implements HomePage.Callback, Setting
             try {
                 Intent it = new Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS);
                 it.putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, getPackageName());
+                waitingNotifySettings = true;
                 startActivity(it);
             } catch (Exception ignored) {
             }
@@ -558,6 +563,8 @@ public class MainActivity extends Activity implements HomePage.Callback, Setting
             return;
         }
         Store.prefs(this).edit().putBoolean(Store.K_NOTIFY_ON, true).apply();
+        Notify.ensure(this);
+        Auto.schedule(this);
         snack(Lang.s("通知已开启"));
         if (tab == 3) {
             rebuildUi();
@@ -569,6 +576,7 @@ public class MainActivity extends Activity implements HomePage.Callback, Setting
         if (requestCode == REQ_NOTIF) {
             boolean ok = grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED;
             Store.prefs(this).edit().putBoolean(Store.K_NOTIFY_ON, ok).apply();
+            Auto.schedule(this);
             if (ok) {
                 Notify.ensure(this);
                 snack(Lang.s("通知已开启"));
@@ -698,11 +706,25 @@ public class MainActivity extends Activity implements HomePage.Callback, Setting
     @Override
     protected void onResume() {
         super.onResume();
+        // 从系统「应用通知设置」返回：权限可能刚被打开，补通知、重排提醒闹钟并刷新设置页
+        if (waitingNotifySettings) {
+            waitingNotifySettings = false;
+            if (Notify.allowed(this)) {
+                Store.prefs(this).edit().putBoolean(Store.K_NOTIFY_ON, true).apply();
+                Notify.ensure(this);
+                Auto.schedule(this);
+                snack(Lang.s("通知已开启"));
+                if (tab == 3) {
+                    rebuildUi();
+                }
+            }
+        }
     }
 
     @Override
     protected void onDestroy() {
         h.removeCallbacksAndMessages(null);
+        home = null;
         if (engine != null) {
             engine.destroy();
         }

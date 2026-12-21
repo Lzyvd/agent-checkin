@@ -1,6 +1,7 @@
 package com.agentcheckin.app;
 
 import android.animation.Animator;
+import android.animation.AnimatorListenerAdapter;
 import android.animation.ValueAnimator;
 import android.content.Context;
 import android.provider.Settings;
@@ -17,6 +18,7 @@ import android.widget.TextView;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.WeakHashMap;
 
 /**
  * 统一动效层。所有时长、曲线集中在这里，方便一处调参。
@@ -29,6 +31,8 @@ public final class Anim {
 
     /** 弹层遮罩最终不透明度。 */
     private static final float DIM = 0.45f;
+    /** 每个窗口当前在跑的遮罩动画，关窗/重开时先取消旧的。 */
+    private static final WeakHashMap<android.view.Window, ValueAnimator> DIMS = new WeakHashMap<>();
 
     /** 标准缓动：快起慢停。 */
     public static final Interpolator EASE_STD = new PathInterpolator(0.2f, 0f, 0f, 1f);
@@ -221,15 +225,28 @@ public final class Anim {
         if (w == null) {
             return;
         }
+        ValueAnimator prev = DIMS.remove(w);
+        if (prev != null) {
+            prev.cancel();
+        }
         if (instant) {
             w.setDimAmount(to);
             return;
         }
         final float from = w.getAttributes().dimAmount;
-        ValueAnimator a = ValueAnimator.ofFloat(from, to);
+        final ValueAnimator a = ValueAnimator.ofFloat(from, to);
         a.setDuration(duration);
         a.setInterpolator(EASE_STD);
         a.addUpdateListener(x -> w.setDimAmount((float) x.getAnimatedValue()));
+        a.addListener(new AnimatorListenerAdapter() {
+            @Override
+            public void onAnimationEnd(Animator x) {
+                if (DIMS.get(w) == a) {
+                    DIMS.remove(w);
+                }
+            }
+        });
+        DIMS.put(w, a);
         a.start();
     }
 
@@ -365,6 +382,12 @@ public final class Anim {
         }
         v.setOnTouchListener((view, e) -> {
             if (!on(view.getContext())) {
+                // 按到一半关掉动画时，松手仍要把缩放恢复，避免停在按下态
+                int up = e.getActionMasked();
+                if (up == MotionEvent.ACTION_UP || up == MotionEvent.ACTION_CANCEL) {
+                    view.setScaleX(1f);
+                    view.setScaleY(1f);
+                }
                 return false;
             }
             switch (e.getActionMasked()) {

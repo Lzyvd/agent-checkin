@@ -36,6 +36,8 @@ public class HomePage {
     private final Callback cb;
     private final ScrollView scroll;
     private final LinearLayout body;
+    /** 上次渲染的今日进度，重载时从这里接着走，不再从 0 重播。 */
+    private float lastRatio;
 
     public HomePage(Activity act, Theme t, Callback cb) {
         this.act = act;
@@ -165,8 +167,11 @@ public class HomePage {
         nlp.topMargin = Ui.dp(2);
         card.addView(numRow, nlp);
 
+        float target = logged == 0 ? 0f : (float) done / logged;
         ProgressLine pl = new ProgressLine(act, Ui.alpha(t.onPrimaryContainer, 0.18f), t.onPrimaryContainer);
-        pl.animateTo(logged == 0 ? 0f : (float) done / logged);
+        pl.setRatio(lastRatio);
+        pl.animateTo(target);
+        lastRatio = target;
         LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(7));
         plp.topMargin = Ui.dp(14);
         card.addView(pl, plp);
