@@ -44,6 +44,9 @@ public class MainActivity extends Activity implements HomePage.Callback, Setting
     private boolean batchRunning;
     private boolean profiling;
     private boolean waitingNotifySettings;
+    private boolean seenExact;
+    private boolean seenBattery;
+    private long seenAutoLast;
     private long lastBack;
 
     private final Handler h = new Handler(Looper.getMainLooper());
@@ -79,6 +82,9 @@ public class MainActivity extends Activity implements HomePage.Callback, Setting
         Lang.init(this);
         Theme.invalidate();
         t = Theme.get(this);
+        seenExact = Auto.exactOk(this);
+        seenBattery = Auto.batteryOk(this);
+        seenAutoLast = Store.prefs(this).getLong(Store.K_AUTO_LAST, 0L);
 
         Notify.ensure(this);
         Auto.schedule(this);
@@ -343,7 +349,7 @@ public class MainActivity extends Activity implements HomePage.Callback, Setting
 
     @Override
     public void checkin(Service s) {
-        if (AutoService.RUNNING) {
+        if (AutoRunner.RUNNING) {
             snack(Lang.s("后台正在自动签到，请稍候"));
             return;
         }
@@ -416,7 +422,7 @@ public class MainActivity extends Activity implements HomePage.Callback, Setting
 
     @Override
     public void batchCheckin() {
-        if (AutoService.RUNNING) {
+        if (AutoRunner.RUNNING) {
             snack(Lang.s("后台正在自动签到，请稍候"));
             return;
         }
@@ -703,9 +709,28 @@ public class MainActivity extends Activity implements HomePage.Callback, Setting
         }
     }
 
+    /** 回到前台时盯一眼：后台自动签到跑完了就刷新首页与积分。 */
+    private final Runnable autoWatch = new Runnable() {
+        @Override
+        public void run() {
+            long last = Store.prefs(MainActivity.this).getLong(Store.K_AUTO_LAST, 0L);
+            if (last != seenAutoLast) {
+                seenAutoLast = last;
+                if (home != null) {
+                    home.reload();
+                }
+                refreshProfiles();
+            }
+            if (!isFinishing() && !isDestroyed()) {
+                h.postDelayed(this, 2000);
+            }
+        }
+    };
+
     @Override
     protected void onResume() {
         super.onResume();
+        boolean needRebuild = false;
         // 从系统「应用通知设置」返回：权限可能刚被打开，补通知、重排提醒闹钟并刷新设置页
         if (waitingNotifySettings) {
             waitingNotifySettings = false;
@@ -714,11 +739,43 @@ public class MainActivity extends Activity implements HomePage.Callback, Setting
                 Notify.ensure(this);
                 Auto.schedule(this);
                 snack(Lang.s("通知已开启"));
-                if (tab == 3) {
-                    rebuildUi();
-                }
+                needRebuild = true;
             }
         }
+        // 从系统「精确闹钟」/「忽略电池优化」/「应用详情」返回：状态可能变了，重排并按需刷新设置页
+        boolean ex = Auto.exactOk(this);
+        boolean bat = Auto.batteryOk(this);
+        if (ex != seenExact || bat != seenBattery) {
+            seenExact = ex;
+            seenBattery = bat;
+            Auto.schedule(this);
+            if (Auto.on(this)) {
+                // 刚拿到精确闹钟权限 / 电池白名单：把还没签的一次性作业重新尽快排上（如果今天已过点）
+                if (Auto.dueNow(this) && Auto.hasPending(this)) {
+                    AutoJobService.runSoon(this, 0L);
+                }
+            }
+            needRebuild = true;
+        }
+        long last = Store.prefs(this).getLong(Store.K_AUTO_LAST, 0L);
+        if (last != seenAutoLast) {
+            seenAutoLast = last;
+            if (home != null) {
+                home.reload();
+            }
+            refreshProfiles();
+        }
+        if (needRebuild && tab == 3) {
+            rebuildUi();
+        }
+        h.removeCallbacks(autoWatch);
+        h.postDelayed(autoWatch, 1500);
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        h.removeCallbacks(autoWatch);
     }
 
     @Override

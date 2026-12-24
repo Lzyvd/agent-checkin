@@ -32,6 +32,8 @@ public final class Store {
     public static final String K_REMIND_TIME = "remind_time";      // "09:30"
     public static final String K_BOOT = "boot_start";              // 开机自启
     public static final String K_RESIDENT = "resident";            // 后台常驻
+    /** 最近一次自动签到实际跑完的时间（毫秒），给周期兜底任务判断今天是否已跑过。 */
+    public static final String K_AUTO_LAST = "auto_last";
 
     private static final String PREF = "agent_checkin";
     private static final String K_SERVICES = "services";

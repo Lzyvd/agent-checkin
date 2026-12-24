@@ -253,7 +253,54 @@ public class SettingsPage {
         box.addView(Widgets.listItem(act, t, R.drawable.ic_motion, Lang.s("后台常驻"),
                 Lang.s("常驻一条低优先级通知，到点更准时；只用于自动签到，可以不开启"),
                 toggle(Store.K_RESIDENT, false, this::applyService), null));
+        // ---- 后台运行保障：系统层的两道门，不打开 App 也能签到的关键 ----
+        if (android.os.Build.VERSION.SDK_INT >= 31) {
+            final boolean ex = Auto.exactOk(act);
+            box.addView(Widgets.divider(act, t));
+            box.addView(Widgets.listItem(act, t, R.drawable.ic_calendar, Lang.s("精确闹钟"),
+                    ex ? Lang.s("已允许 · 可以准点触发")
+                            : Lang.s("未允许 · 系统可能延迟触发，点此开启"),
+                    chevron(), v -> openExactAlarm()));
+        }
+        final boolean bat = Auto.batteryOk(act);
+        box.addView(Widgets.divider(act, t));
+        box.addView(Widgets.listItem(act, t, R.drawable.ic_shield, Lang.s("忽略电池优化"),
+                bat ? Lang.s("已忽略 · 后台不会被省电策略限制")
+                        : Lang.s("未忽略 · 省电与待机可能延迟或拦截，点此设置"),
+                chevron(), v -> openBattery()));
+        box.addView(Widgets.divider(act, t));
+        box.addView(Widgets.listItem(act, t, R.drawable.ic_settings, Lang.s("系统自启动管理"),
+                Lang.s("小米 / 华为 / OPPO / vivo 等需在系统里允许自启动，否则可能收不到定时"),
+                chevron(), v -> openAppDetails()));
         return box;
+    }
+
+    private void openExactAlarm() {
+        try {
+            Intent it = new Intent(android.provider.Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,
+                    Uri.parse("package:" + act.getPackageName()));
+            act.startActivity(it);
+        } catch (Exception e) {
+            openAppDetails();
+        }
+    }
+
+    private void openBattery() {
+        try {
+            Intent it = new Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                    Uri.parse("package:" + act.getPackageName()));
+            act.startActivity(it);
+        } catch (Exception e) {
+            openAppDetails();
+        }
+    }
+
+    private void openAppDetails() {
+        try {
+            act.startActivity(new Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    Uri.parse("package:" + act.getPackageName())));
+        } catch (Exception ignored) {
+        }
     }
 
     private String autoDesc() {
@@ -284,7 +331,7 @@ public class SettingsPage {
     }
 
     private void applyService() {
-        if (Auto.resident(act) || Auto.boot(act)) {
+        if (Auto.on(act) && (Auto.resident(act) || Auto.boot(act))) {
             Auto.start(act, AutoService.ACTION_KEEP);
         } else {
             act.stopService(new Intent(act, AutoService.class));

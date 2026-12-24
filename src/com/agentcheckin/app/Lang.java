@@ -492,6 +492,14 @@ public final class Lang {
             {"后台正在自动签到，请稍候", "後台正在自動簽到，請稍候", "Auto check-in is running in the background, please wait"},
             {"请在系统设置里允许通知", "請在系統設定裡允許通知", "Allow notifications in system settings"},
             {"这个登录方式要跳转到别的 App，内嵌页面打不开。请改用手机号 + 验证码登录。", "這個登入方式要跳轉到別的 App，內嵌頁面打不開。請改用手機號 + 驗證碼登入。", "This sign-in method needs to open another app, which cannot happen inside this page. Please use phone number + verification code instead."},
+            {"精确闹钟", "精確鬧鐘", "Exact alarms"},
+            {"已允许 · 可以准点触发", "已允許 · 可以準點觸發", "Allowed · fires on time"},
+            {"未允许 · 系统可能延迟触发，点此开启", "未允許 · 系統可能延遲觸發，點此開啟", "Not allowed · may fire late, tap to allow"},
+            {"忽略电池优化", "忽略電池優化", "Ignore battery optimization"},
+            {"已忽略 · 后台不会被省电策略限制", "已忽略 · 後台不會被省電策略限制", "Ignored · background is not restricted"},
+            {"未忽略 · 省电与待机可能延迟或拦截，点此设置", "未忽略 · 省電與待機可能延遲或攔截，點此設定", "Not ignored · battery saver may delay or block it, tap to set"},
+            {"系统自启动管理", "系統自啟動管理", "System autostart"},
+            {"小米 / 华为 / OPPO / vivo 等需在系统里允许自启动，否则可能收不到定时", "小米 / 華為 / OPPO / vivo 等需在系統裡允許自啟動，否則可能收不到定時", "On Xiaomi / Huawei / OPPO / vivo, allow autostart in system settings or the schedule may not fire"},
     };
 
     private Lang() {

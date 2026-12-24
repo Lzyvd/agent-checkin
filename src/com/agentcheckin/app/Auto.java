@@ -5,6 +5,7 @@ import android.app.PendingIntent;
 import android.content.Context;
 import android.content.Intent;
 import android.os.Build;
+import android.os.PowerManager;
 
 import java.util.Calendar;
 import java.util.List;
@@ -12,9 +13,13 @@ import java.util.List;
 /**
  * 定时调度：每天固定时间跑一次自动签到，另有一条独立的「签到提醒」闹钟。
  *
- * <p>两条闹钟都是「单次 + 触发后由接收器重排下一次」，比 setRepeating 更省电，
- * 也不会被系统在打盹模式下悄悄降频。Android 12 起精确闹钟要用户授权，
- * 没授权就退回 setAndAllowWhileIdle（可能偏差几分钟，但一定会响）。
+ * <p>三条腿一起保证「不打开 App 也能在后台签完」：
+ * 1. AlarmManager 闹钟到点唤醒（Android 12+ 有精确闹钟权限时准点，没有则退回
+ *    setAndAllowWhileIdle，可能延迟，但一定会响）；
+ * 2. 闹钟广播里先试着起前台服务 {@link AutoService}（有通知、进度可见），
+ *    起不来或被系统拦下就交给 {@link AutoJobService}（JobScheduler）立即接手；
+ * 3. JobScheduler 还挂了一条每 6 小时的周期兜底任务：只要今天过了签到时间、
+ *    还有没签的平台、且今天这一轮还没跑过，就补跑一次。
  */
 public final class Auto {
 
@@ -47,33 +52,61 @@ public final class Auto {
         return Store.prefs(c).getBoolean(Store.K_RESIDENT, false);
     }
 
-    /** 重新排两条闹钟；开关关掉的会被取消。改动设置、开机、每次启动都调一次。 */
+    /** 精确闹钟权限：Android 12+ 需要用户在系统设置里允许；更低版本默认允许。 */
+    public static boolean exactOk(Context c) {
+        if (Build.VERSION.SDK_INT < 31) {
+            return true;
+        }
+        try {
+            AlarmManager am = (AlarmManager) c.getSystemService(Context.ALARM_SERVICE);
+            return am == null || am.canScheduleExactAlarms();
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    /** 是否已加入电池优化白名单（后台不被省电策略限制）。 */
+    public static boolean batteryOk(Context c) {
+        try {
+            PowerManager pm = (PowerManager) c.getSystemService(Context.POWER_SERVICE);
+            return pm != null && pm.isIgnoringBatteryOptimizations(c.getPackageName());
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    /** 重新排两条闹钟和周期兜底任务；开关关掉的会被取消。改设置、开机、每次启动都调一次。 */
     public static void schedule(Context c) {
         AlarmManager am = (AlarmManager) c.getSystemService(Context.ALARM_SERVICE);
-        if (am == null) {
-            return;
-        }
-        PendingIntent auto = pi(c, RC_AUTO, ACTION_AUTO);
-        am.cancel(auto);
-        if (on(c)) {
-            set(am, next(time(c)), auto);
-        }
+        if (am != null) {
+            PendingIntent auto = pi(c, RC_AUTO, ACTION_AUTO);
+            am.cancel(auto);
+            if (on(c)) {
+                set(am, next(time(c)), auto);
+            }
 
-        PendingIntent rem = pi(c, RC_REMIND, ACTION_REMIND);
-        am.cancel(rem);
-        if (Notify.remindOn(c)) {
-            set(am, next(remindTime(c)), rem);
+            PendingIntent rem = pi(c, RC_REMIND, ACTION_REMIND);
+            am.cancel(rem);
+            if (Notify.remindOn(c)) {
+                set(am, next(remindTime(c)), rem);
+            }
+        }
+        AutoJobService.syncDaily(c);
+        if (!on(c)) {
+            AutoJobService.cancelRun(c);
+            // 关掉自动签到后不再保留常驻前台服务
+            try {
+                c.stopService(new Intent(c, AutoService.class));
+            } catch (Exception ignored) {
+            }
         }
     }
 
     private static void set(AlarmManager am, long at, PendingIntent pi) {
         try {
-            if (Build.VERSION.SDK_INT >= 31 && !am.canScheduleExactAlarms()) {
-                am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi);
-            } else {
-                am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi);
-            }
+            am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi);
         } catch (Exception e) {
+            // 没有精确闹钟权限（Android 12+）或 ROM 拒绝：退到非精确，至少保证今天会响
             try {
                 am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi);
             } catch (Exception ignored) {
@@ -101,6 +134,24 @@ public final class Auto {
         return cal.getTimeInMillis();
     }
 
+    /**
+     * 今天这一轮是否该跑了：今天的签到时间已经过了，而最近一次自动跑完早于今天的到点时刻。
+     * 今天还没到点时一律 false（哪怕从未跑过），避免周期任务提前把今天的签掉。
+     */
+    public static boolean dueNow(Context c) {
+        int[] hm = parse(time(c));
+        Calendar cal = Calendar.getInstance();
+        cal.set(Calendar.HOUR_OF_DAY, hm[0]);
+        cal.set(Calendar.MINUTE, hm[1]);
+        cal.set(Calendar.SECOND, 0);
+        cal.set(Calendar.MILLISECOND, 0);
+        long todayAt = cal.getTimeInMillis();
+        if (System.currentTimeMillis() < todayAt) {
+            return false;
+        }
+        return Store.prefs(c).getLong(Store.K_AUTO_LAST, 0L) < todayAt;
+    }
+
     public static int[] parse(String hhmm) {
         try {
             String[] p = (hhmm == null ? "" : hhmm.trim()).split(":");
@@ -122,8 +173,14 @@ public final class Auto {
         return String.format(java.util.Locale.US, "%02d:%02d", h, m);
     }
 
-    /** 起服务：优先前台服务，系统不让起就悄悄放弃（闹钟下一次还会再来）。 */
-    public static void start(Context c, String action) {
+    /**
+     * 起前台服务。系统不允许（Android 12+ 后台启动限制）时会抛异常，返回 false，
+     * 调用方应改走 {@link AutoJobService#runSoon(Context, long)}。
+     */
+    public static boolean start(Context c, String action) {
+        if (AutoService.ACTION_KEEP.equals(action) && !on(c)) {
+            return false;
+        }
         Intent it = new Intent(c, AutoService.class).setAction(action);
         try {
             if (Build.VERSION.SDK_INT >= 26) {
@@ -131,7 +188,9 @@ public final class Auto {
             } else {
                 c.startService(it);
             }
-        } catch (Exception ignored) {
+            return true;
+        } catch (Exception e) {
+            return false;
         }
     }
 
